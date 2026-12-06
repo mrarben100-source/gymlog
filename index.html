@@ -215,11 +215,15 @@ function lsGet(k,def){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
 
-let uid=null, sessions=[];
+let uid=null, sessions=[], steps={};
+const STEP_GOAL=10000;
+const ymd=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+async function saveSteps(d,n){ await put('st_'+d,{d,n}); steps[d]=n; }
 async function loadData(){
   const {data,error}=await sb.from('gymlog').select('id,data');
   if(error) throw error;
   sessions = data.filter(r=>r.id.startsWith('s_')).map(r=>({...r.data,_id:r.id}));
+  steps={}; data.filter(r=>r.id.startsWith('st_')).forEach(r=>{steps[r.data.d]=r.data.n});
   const p = data.find(r=>r.id==='plan');
   PLAN = (p && Array.isArray(p.data.days) && p.data.days.length) ? p.data.days : JSON.parse(JSON.stringify(DEFAULT_PLAN));
   indexPlan(); sortSessions();
@@ -305,10 +309,12 @@ function renderHome(){
      <div class="meta">${day.ex.length} Übungen · ${thisWeek}× trainiert diese Woche</div>
      <div style="margin-top:16px"><button class="btn" id="start">Training starten</button></div>
    </div>
+   ${stepsCard()}
    <div class="sh">Anderen Tag wählen</div>
    <div class="group">${PLAN.map((d,i)=>`<button class="cell tap ic" data-d="${d.id}"><span class="icon" style="background:${DAYCOL[d.id]||'var(--teal)'}">${i+1}</span><span class="grow">${esc(d.name)}</span>${d.id===day.id?'<span class="blue">✓</span>':''}</button>`).join('')}</div>
   `;
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{pickDay=b.dataset.d;renderHome()});
+  $('#stepsBtn').onclick=()=>editSteps(ymd(Date.now()));
   $('#start').onclick=()=>{
     draft={day:day.id,ts:Date.now(),items:day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})};
     pickDay=null; saveDraft(); render();
@@ -456,10 +462,64 @@ function renderProg(){
    </div>
    <div class="chartbox">${chart(h,start)}</div>
    ${h.length?`<div class="sf">Volumen letztes Training: ${Math.round(vol).toLocaleString('de-CH')} kg (Gewicht × Wdh.${ex.je?' × 2 Seiten':''})</div>`:''}
+   <div class="sh">Schritte · letzte 14 Tage</div>
+   <div class="chartbox">${stepsChart()}</div>
+   <div class="sf">${stepsSummary()}</div>
    <div class="sh">Steigerung pro Übung</div>
    <div class="group">${rows.length? rows.sort((a,b)=>b.diff-a.diff).map(r=>`<button class="cell tap" data-ex="${r.ex.id}"><span class="dot" style="background:${DAYCOL[r.d.id]||'var(--teal)'};margin:0"></span><span class="grow">${esc(r.ex.n)}<div class="s">${fmtW(r.start)} → ${fmtW(r.cur)} kg · ${r.n}×</div></span><b class="${r.diff>0?'up':r.diff<0?'dn':'v'}" style="font-variant-numeric:tabular-nums">${r.diff>0?'+':''}${fmtW(r.diff)}</b></button>`).join('') : '<div class="cell"><span class="v">Nach dem ersten Training siehst du hier deine Steigerung.</span></div>'}</div>`;
   $('#exsel').onchange=e=>{progEx=e.target.value;renderProg()};
   document.querySelectorAll('[data-ex]').forEach(r=>r.onclick=()=>{progEx=r.dataset.ex;render()});
+  document.querySelectorAll('[data-sd]').forEach(b=>b.onclick=()=>editSteps(b.dataset.sd));
+}
+/* ===================== SCHRITTE ===================== */
+const fmtN=n=>Number(n||0).toLocaleString('de-CH');
+function stepsCard(){
+  const t=steps[ymd(Date.now())]||0, pct=Math.min(1,t/STEP_GOAL);
+  const R=26,C=2*Math.PI*R;
+  const days=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return d});
+  const mx=Math.max(STEP_GOAL,...days.map(d=>steps[ymd(d)]||0));
+  return `<div class="sh">Schritte</div>
+  <button class="hero" id="stepsBtn" style="display:flex;align-items:center;gap:16px;width:100%;text-align:left">
+    <svg width="64" height="64" viewBox="0 0 64 64" style="flex:none"><circle cx="32" cy="32" r="${R}" fill="none" stroke="var(--fill)" stroke-width="8"/>
+      <circle cx="32" cy="32" r="${R}" fill="none" stroke="var(--red)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-pct)}" transform="rotate(-90 32 32)"/></svg>
+    <span style="flex:1;min-width:0"><span class="tag">Heute</span><span style="display:block;font-size:28px;font-weight:700;letter-spacing:.36px;font-variant-numeric:tabular-nums">${fmtN(t)}</span><span class="meta">Ziel ${fmtN(STEP_GOAL)} · tippen zum Eintragen</span></span>
+    <span style="display:flex;align-items:flex-end;gap:3px;height:44px">${days.map(d=>{const v=steps[ymd(d)]||0;return `<i style="display:block;width:6px;border-radius:3px;height:${Math.max(4,v/mx*44)}px;background:${v>=STEP_GOAL?'var(--red)':'var(--fill2)'}"></i>`}).join('')}</span>
+  </button>`;
+}
+function editSteps(d){
+  const cur=steps[d]; const dt=new Date(d+'T12:00');
+  openSheet(`<div class="bar"><button data-close>Abbrechen</button><b>Schritte</b><button class="strong" id="ok">Sichern</button></div>
+   <div class="inner"><div class="sh">${dt.toLocaleDateString('de-CH',{weekday:'long',day:'numeric',month:'long'})}</div>
+    <div class="group"><div class="fld"><label>Schritte</label><input inputmode="numeric" id="sn" placeholder="0" value="${cur??''}"></div></div>
+    <div class="sf">Zahl aus der Health-App übernehmen (Health → Schritte).</div>
+    <div class="sh">Anderer Tag</div><div class="group"><div class="fld"><label>Datum</label><input type="date" id="sdt" value="${d}" max="${ymd(Date.now())}" style="flex:1;border:0;background:transparent;color:var(--label);text-align:right;height:44px;font:inherit"></div></div></div>`,sh=>{
+    sh.querySelector('#sdt').onchange=e=>{const v=e.target.value; if(v){closeSheet();setTimeout(()=>editSteps(v),320);}};
+    sh.querySelector('#ok').onclick=async()=>{
+      const n=parseInt(sh.querySelector('#sn').value.replace(/\D/g,''),10);
+      if(isNaN(n)){sh.querySelector('#sn').focus();return;}
+      try{await saveSteps(d,n);toast('Schritte gespeichert');}catch(e){}
+      closeSheet(); render(true);
+    };
+    setTimeout(()=>sh.querySelector('#sn').focus(),350);
+  });
+}
+function stepsChart(){
+  const days=[...Array(14)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-13+i);return ymd(d)});
+  const vals=days.map(d=>steps[d]||0), mx=Math.max(STEP_GOAL,...vals);
+  const W=340,H=150,p={l:8,r:8,t:10,b:22}, bw=(W-p.l-p.r)/14;
+  const Y=v=>p.t+(1-v/mx)*(H-p.t-p.b);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block">
+    <line x1="${p.l}" x2="${W-p.r}" y1="${Y(STEP_GOAL)}" y2="${Y(STEP_GOAL)}" stroke="var(--red)" stroke-width="1" stroke-dasharray="3 3" opacity=".6"/>
+    ${days.map((d,i)=>{const v=vals[i],x=p.l+i*bw+bw*.18,w=bw*.64,y=Y(v);return `<rect data-sd="${d}" x="${x}" y="${v?y:H-p.b-2}" width="${w}" height="${v?H-p.b-y:2}" rx="3" fill="${v>=STEP_GOAL?'var(--red)':v?'color-mix(in srgb,var(--red) 45%,transparent)':'var(--fill2)'}" style="cursor:pointer"/>`}).join('')}
+    ${days.map((d,i)=>i%2?'' :`<text x="${p.l+i*bw+bw/2}" y="${H-6}" text-anchor="middle">${+d.slice(8)}.</text>`).join('')}
+  </svg>`;
+}
+function stepsSummary(){
+  const days=[...Array(7)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-i);return steps[ymd(d)]});
+  const got=days.filter(v=>v!=null);
+  if(!got.length) return 'Noch keine Schritte eingetragen – tippe auf einen Balken oder im Training-Tab auf «Schritte».';
+  const avg=Math.round(got.reduce((a,b)=>a+b,0)/got.length);
+  return `Ø ${fmtN(avg)} Schritte pro Tag (letzte 7 Tage) · Ziel ${got.filter(v=>v>=STEP_GOAL).length}× erreicht · Balken antippen zum Ändern`;
 }
 function chart(h,start){
   if(!h.length) return `<p class="center" style="color:var(--sec);font-size:15px;padding:28px 0">Noch keine Einträge für diese Übung.</p>`;
