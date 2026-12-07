@@ -141,6 +141,22 @@ svg text{fill:var(--sec);font-size:10px;font-family:-apple-system,sans-serif}
 .mini .pm{height:32px}.mini .pm button{width:42px;font-size:20px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
 .center{text-align:center}
+/* Schritte-Tab */
+.ringbox{display:flex;align-items:center;gap:18px}
+.ringbox .grow{flex:1;min-width:0}
+.ringwrap{position:relative;width:132px;height:132px;flex:none}
+.ringwrap svg{width:100%;height:100%;transform:rotate(-90deg)}
+.ringwrap .c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ringwrap .c b{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.3px}
+.ringwrap .c span{font-size:12px;color:var(--sec)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;justify-content:center}
+.plot{position:relative;height:120px;display:flex;align-items:flex-end;gap:8px;padding:0 4px}
+.plot .b{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;min-width:0}
+.plot .b i{display:block;width:100%;max-width:30px;min-height:3px;border-radius:6px 6px 2px 2px;background:var(--red);opacity:.45;transition:height .3s}
+.plot .b.sel i{opacity:1}
+.gl{position:absolute;left:0;right:0;border-top:1px dashed var(--ter);pointer-events:none}
+.gl span{position:absolute;left:4px;top:-17px;font-size:11px;color:var(--sec);background:var(--card);padding:0 4px;border-radius:4px}
+.lbls{display:flex;gap:8px;padding:6px 4px 2px}.lbls span{flex:1;text-align:center;font-size:12px;color:var(--sec)}.lbls .t{color:var(--label);font-weight:600}
 </style>
 </head>
 <body>
@@ -150,6 +166,7 @@ svg text{fill:var(--sec);font-size:10px;font-family:-apple-system,sans-serif}
   <button data-tab="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>Training</button>
   <button data-tab="cal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Kalender</button>
   <button data-tab="prog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 17.5l5-5.5 4 3.5 7.5-8.5"/><path d="M15 7h5v5"/></svg>Fortschritt</button>
+  <button data-tab="steps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="8.3" cy="7.6" rx="2.6" ry="4"/><ellipse cx="8.3" cy="15.2" rx="1.9" ry="1.6"/><ellipse cx="15.7" cy="10.6" rx="2.6" ry="4"/><ellipse cx="15.7" cy="18.2" rx="1.9" ry="1.6"/></svg>Schritte</button>
   <button data-tab="plan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r="1.1" fill="currentColor"/><circle cx="4.75" cy="12" r="1.1" fill="currentColor"/><circle cx="4.75" cy="17.5" r="1.1" fill="currentColor"/></svg>Plan</button>
 </nav>
 <div class="toast" id="toast"></div>
@@ -289,6 +306,7 @@ function render(keepScroll){
   if(tab==='cal') renderCal();
   if(tab==='prog') renderProg();
   if(tab==='plan') renderPlan();
+  if(tab==='steps') renderSteps();
   if(keepScroll) window.scrollTo(0,y); else window.scrollTo(0,0);
   $('#topbar').classList.toggle('scrolled',scrollY>30);
 }
@@ -314,7 +332,7 @@ function renderHome(){
    <div class="group">${PLAN.map((d,i)=>`<button class="cell tap ic" data-d="${d.id}"><span class="icon" style="background:${DAYCOL[d.id]||'var(--teal)'}">${i+1}</span><span class="grow">${esc(d.name)}</span>${d.id===day.id?'<span class="blue">✓</span>':''}</button>`).join('')}</div>
   `;
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{pickDay=b.dataset.d;renderHome()});
-  $('#stepsBtn').onclick=()=>editSteps(ymd(Date.now()));
+  $('#stepsBtn').onclick=()=>{tab='steps';stepDay=ymd(Date.now());render()};
   $('#start').onclick=()=>{
     draft={day:day.id,ts:Date.now(),items:day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})};
     pickDay=null; saveDraft(); render();
@@ -502,6 +520,55 @@ function editSteps(d){
     };
     setTimeout(()=>sh.querySelector('#sn').focus(),350);
   });
+}
+let stepDay=ymd(Date.now());
+const ymdAdd=(d,n)=>{const x=new Date(d+'T12:00');x.setDate(x.getDate()+n);return ymd(x)};
+function renderSteps(){
+  setBar('Schritte');
+  const today=ymd(Date.now()); if(stepDay>today) stepDay=today;
+  const k=stepDay, g=STEP_GOAL, v=steps[k]||0, pct=v/g, ok=v>=g, C=2*Math.PI*56;
+  const dt=new Date(k+'T12:00');
+  const week=[...Array(7)].map((_,i)=>ymdAdd(today,i-6)), wv=week.map(x=>steps[x]||0);
+  const logged=wv.filter(x=>x>0), avg=logged.length?sum(logged)/logged.length:0;
+  let streak=0, s=(steps[today]||0)>=g?today:ymdAdd(today,-1); while((steps[s]||0)>=g){streak++;s=ymdAdd(s,-1)}
+  const all=Object.values(steps).filter(x=>x>0), best=all.length?Math.max(...all):0;
+  const mx=Math.max(g,...wv)*1.1;
+  const hist=Object.keys(steps).filter(x=>steps[x]>0).sort().reverse().slice(0,14);
+  $('#app').innerHTML=`
+   <div class="large">Schritte</div>
+   <div class="subhead">Tagesziel ${fmtN(g)} · kommt jeden Abend automatisch per Kurzbefehl</div>
+   <div class="group" style="margin-bottom:12px"><div class="calhead" style="padding-bottom:12px"><button id="sprev" aria-label="Vortag">‹</button><b>${k===today?'Heute, ':''}${dt.toLocaleDateString('de-CH',{weekday:k===today?undefined:'long',day:'numeric',month:'long'})}</b><button id="snext" aria-label="Nächster Tag" ${k===today?'disabled style="opacity:.3"':''}>›</button></div></div>
+   <div class="hero">
+    <div class="ringbox">
+     <div class="ringwrap"><svg viewBox="0 0 132 132"><circle cx="66" cy="66" r="56" fill="none" stroke="var(--fill)" stroke-width="12"/><circle cx="66" cy="66" r="56" fill="none" stroke="var(--red)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}" ${v?'':'stroke-opacity="0"'} style="transition:stroke-dashoffset .5s"/></svg><div class="c"><b>${fmtN(v)}</b><span>Schritte</span></div></div>
+     <div class="grow"><div class="tag">${Math.round(pct*100)} % vom Ziel</div><div style="font-size:20px;font-weight:600;margin:4px 0 2px">${ok?'<span class="green">Ziel erreicht ✓</span>':`Noch ${fmtN(g-v)}`}</div><div class="meta">ca. ${(v*0.00075).toFixed(1).replace('.',',')} km</div></div>
+    </div>
+    <div class="q">SCHRITTE ÄNDERN</div>
+    <div class="stepper"><div class="pm"><button data-sa="-500" aria-label="500 weniger">−</button></div>
+     <div class="val"><input id="sin" inputmode="numeric" placeholder="0" value="${v||''}" style="max-width:180px;text-align:center"></div>
+     <div class="pm"><button data-sa="500" aria-label="500 mehr">+</button></div></div>
+    <div class="chips">${[1000,2500,5000].map(n=>`<button class="btn gray sm" data-sa="${n}">+${fmtN(n)}</button>`).join('')}</div>
+   </div>
+   <div class="stats">
+     <div><span>Ø 7 Tage</span><b>${fmtN(Math.round(avg))}</b><span>${logged.length} Tage erfasst</span></div>
+     <div><span>Serie</span><b class="${streak?'up':''}">${streak}</b><span>Tage am Ziel</span></div>
+     <div><span>Bestwert</span><b>${fmtN(best)}</b><span>Schritte</span></div>
+   </div>
+   <div class="sh">Letzte 7 Tage</div>
+   <div class="chartbox"><div class="plot">
+     <div class="gl" style="bottom:${g/mx*100}%"><span>Ziel ${fmtN(g)}</span></div>
+     ${week.map((x,i)=>`<button class="b ${x===k?'sel':''}" data-k="${x}" aria-label="${fmtN(wv[i])} Schritte"><i style="height:${wv[i]/mx*100}%"></i></button>`).join('')}
+   </div><div class="lbls">${week.map(x=>`<span class="${x===today?'t':''}">${new Date(x+'T12:00').toLocaleDateString('de-CH',{weekday:'short'}).slice(0,2)}</span>`).join('')}</div></div>
+   ${hist.length?`<div class="sh">Verlauf</div><div class="group">${hist.map(x=>`<button class="cell tap" data-hk="${x}"><span class="grow">${new Date(x+'T12:00').toLocaleDateString('de-CH',{weekday:'short',day:'numeric',month:'short'})}</span><span class="v" style="font-variant-numeric:tabular-nums;${steps[x]>=g?'color:var(--green)':''}">${fmtN(steps[x])}</span>${CHEV}</button>`).join('')}</div>`:''}
+   <div style="height:16px"></div>`;
+  const setV=async n=>{ n=Math.max(0,Math.round(n||0)); try{ await saveSteps(k,n); if(n>=g&&v<g) toast('Tagesziel erreicht 🎉'); }catch(e){} render(true); };
+  const inp=$('#sin'); inp.onfocus=()=>inp.select(); inp.onchange=()=>setV(parseInt(inp.value.replace(/\D/g,''),10)||0);
+  inp.onkeydown=e=>{ if(e.key==='Enter') inp.blur(); };
+  document.querySelectorAll('[data-sa]').forEach(b=>b.onclick=()=>setV((steps[k]||0)+ +b.dataset.sa));
+  document.querySelectorAll('.plot [data-k]').forEach(b=>b.onclick=()=>{stepDay=b.dataset.k;render(true)});
+  document.querySelectorAll('[data-hk]').forEach(b=>b.onclick=()=>{stepDay=b.dataset.hk;render()});
+  $('#sprev').onclick=()=>{stepDay=ymdAdd(k,-1);render(true)};
+  $('#snext').onclick=()=>{ if(k!==today){stepDay=ymdAdd(k,1);render(true)} };
 }
 function stepsChart(){
   const days=[...Array(14)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()-13+i);return ymd(d)});
@@ -700,7 +767,7 @@ function readStepsHash(){
 async function importStepsFromHash(){
   const fromHash=readStepsHash(); if(fromHash) lsSet(LS_PENDING,fromHash);
   const p=lsGet(LS_PENDING,null); if(!p||!uid) return;
-  try{ await saveSteps(p.d,p.n); lsDel(LS_PENDING); tab='home'; render(); toast('Schritte übernommen: '+fmtN(p.n)); }catch(e){}
+  try{ await saveSteps(p.d,p.n); lsDel(LS_PENDING); tab='steps'; stepDay=p.d; render(); toast('Schritte übernommen: '+fmtN(p.n)); }catch(e){}
 }
 window.addEventListener('hashchange',()=>{ if(uid) importStepsFromHash(); else { const p=readStepsHash(); if(p) lsSet(LS_PENDING,p); } });
 { const p=readStepsHash(); if(p) lsSet(LS_PENDING,p); }
