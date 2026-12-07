@@ -491,7 +491,7 @@ function editSteps(d){
   openSheet(`<div class="bar"><button data-close>Abbrechen</button><b>Schritte</b><button class="strong" id="ok">Sichern</button></div>
    <div class="inner"><div class="sh">${dt.toLocaleDateString('de-CH',{weekday:'long',day:'numeric',month:'long'})}</div>
     <div class="group"><div class="fld"><label>Schritte</label><input inputmode="numeric" id="sn" placeholder="0" value="${cur??''}"></div></div>
-    <div class="sf">Zahl aus der Health-App übernehmen (Health → Schritte).</div>
+    <div class="sf">Wird jeden Abend automatisch per iPhone-Kurzbefehl übernommen. Du kannst die Zahl hier auch selbst ändern.</div>
     <div class="sh">Anderer Tag</div><div class="group"><div class="fld"><label>Datum</label><input type="date" id="sdt" value="${d}" max="${ymd(Date.now())}" style="flex:1;border:0;background:transparent;color:var(--label);text-align:right;height:44px;font:inherit"></div></div></div>`,sh=>{
     sh.querySelector('#sdt').onchange=e=>{const v=e.target.value; if(v){closeSheet();setTimeout(()=>editSteps(v),320);}};
     sh.querySelector('#ok').onclick=async()=>{
@@ -682,9 +682,27 @@ async function start(session){
   uid=session.user.id;
   document.querySelector('.tabbar').style.display='';
   $('#app').innerHTML='<p class="center" style="color:var(--sec);padding:80px 0">Lädt…</p>';
-  try{ await loadData(); render(); }
+  try{ await loadData(); render(); await importStepsFromHash(); }
   catch(e){ $('#app').innerHTML='<p class="center" style="color:var(--sec);padding:80px 16px">Daten konnten nicht geladen werden. Prüfe die Internetverbindung und lade neu.</p>'; }
 }
+/* Schritte per Link übernehmen (iPhone-Kurzbefehl): …/gymlog/#steps-8432 = heute, #steps-20261206-8432 = bestimmter Tag */
+const LS_PENDING='gymlog.pendingSteps.v1';
+function readStepsHash(){
+  let h=location.hash||''; try{h=decodeURIComponent(h)}catch(e){}
+  const m=/^#steps-(?:(\d{4})(\d{2})(\d{2})-)?(.*)$/.exec(h.replace(/\s/g,''));
+  if(!m) return null;
+  const d = m[1] ? m[1]+'-'+m[2]+'-'+m[3] : ymd(Date.now());
+  const n = parseInt(m[4].split(/[.,](?=\d{1,2}$)/)[0].replace(/\D/g,''),10)||0;
+  try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){ location.hash=''; }
+  return {d,n};
+}
+async function importStepsFromHash(){
+  const fromHash=readStepsHash(); if(fromHash) lsSet(LS_PENDING,fromHash);
+  const p=lsGet(LS_PENDING,null); if(!p||!uid) return;
+  try{ await saveSteps(p.d,p.n); lsDel(LS_PENDING); tab='home'; render(); toast('Schritte übernommen: '+fmtN(p.n)); }catch(e){}
+}
+window.addEventListener('hashchange',()=>{ if(uid) importStepsFromHash(); else { const p=readStepsHash(); if(p) lsSet(LS_PENDING,p); } });
+{ const p=readStepsHash(); if(p) lsSet(LS_PENDING,p); }
 (async()=>{ const {data}=await sb.auth.getSession(); if(data.session) start(data.session); else renderLogin(); })();
 </script>
 </body>
