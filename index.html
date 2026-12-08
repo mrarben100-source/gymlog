@@ -232,7 +232,7 @@ function lsGet(k,def){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
 
-let uid=null, sessions=[], steps={};
+let uid=null, sessions=[], steps={}, weights={}, profile={};
 const STEP_GOAL=10000;
 const ymd=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 async function saveSteps(d,n){ await put('st_'+d,{d,n}); steps[d]=n; }
@@ -241,6 +241,8 @@ async function loadData(){
   if(error) throw error;
   sessions = data.filter(r=>r.id.startsWith('s_')).map(r=>({...r.data,_id:r.id}));
   steps={}; data.filter(r=>r.id.startsWith('st_')).forEach(r=>{steps[r.data.d]=r.data.n});
+  weights={}; data.filter(r=>r.id.startsWith('wt_')).forEach(r=>{weights[r.data.d]=r.data.kg});
+  const pr=data.find(r=>r.id==='profile'); profile=pr?pr.data:{};
   const p = data.find(r=>r.id==='plan');
   PLAN = (p && Array.isArray(p.data.days) && p.data.days.length) ? p.data.days : JSON.parse(JSON.stringify(DEFAULT_PLAN));
   indexPlan(); sortSessions();
@@ -324,7 +326,7 @@ function renderHome(){
    <div class="hero">
      <div class="tag">${pickDay?'Ausgewählt':'Heute dran'}</div>
      <div class="day"><span class="ring" style="background:${DAYCOL[day.id]||'var(--teal)'}"></span>${esc(day.name)}</div>
-     <div class="meta">Velo + ${day.ex.filter(e=>e.id!=='velo').length} Übungen · ${thisWeek}× trainiert diese Woche</div>
+     <div class="meta">Velo + ${day.ex.length} Übungen · ${thisWeek}× diese Woche${weekKcal()?` · ca. ${fmtN(weekKcal())} kcal`:''}</div>
      <div style="margin-top:16px"><button class="btn" id="start">Training starten</button></div>
    </div>
    ${stepsCard()}
@@ -334,7 +336,7 @@ function renderHome(){
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{pickDay=b.dataset.d;renderHome()});
   $('#stepsBtn').onclick=()=>{tab='steps';stepDay=ymd(Date.now());render()};
   $('#start').onclick=()=>{
-    draft={day:day.id,ts:Date.now(),items:[cardioItem(),...day.ex.filter(ex=>ex.id!=='velo').map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})]};
+    draft={day:day.id,ts:Date.now(),items:[cardioItem(),...day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})]};
     pickDay=null; saveDraft(); render();
   };
 }
@@ -438,8 +440,9 @@ function renderWorkout(){
   const finish=async()=>{
     const entries=draft.items.filter(i=>i.done).map(i=> i.cardio ? {ex:i.ex,n:'Velo',cardio:1,min:+i.min||0,stufe:+i.stufe||0,profil:i.profil,g1:i.g1,g2:i.g2,w:null,reps:[+i.min||0]} : ({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number)}));
     if(!entries.length){ toast('Noch keine Übung erledigt'); return; }
-    await saveSession({day:draft.day,ts:draft.ts,entries});
-    draft=null; saveDraft(); toast('Gespeichert 💪'); render();
+    const ses={day:draft.day,ts:draft.ts,end:Date.now(),entries};
+    await saveSession(ses);
+    draft=null; saveDraft(); toast(`Gespeichert 💪 · ca. ${fmtN(sessionKcal(ses))} kcal`); render();
   };
   $('#finish').onclick=finish; $('#finishTop').onclick=finish;
   $('#cancel').onclick=()=>actionSheet('Training abbrechen? Nicht gespeicherte Eingaben gehen verloren.',[{t:'Training verwerfen',red:1,f:()=>{draft=null;saveDraft();render()}}]);
@@ -479,7 +482,8 @@ function sessionCard(s){
   const day=dayOf(s.day);
   return `<div class="group">
    <div class="cell"><span class="icon" style="background:${DAYCOL[s.day]||'var(--teal)'}">${CHECK}</span><span class="grow" style="font-weight:600">${esc(day?.name||'Training')}</span><span class="v">${new Date(s.ts).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}</span></div>
-   ${(s.entries||[]).map(e=>{ if(e.cardio) return `<div class="cell"><span class="grow">Velo<div class="s">${cardioTxt(e)}</div></span></div>`; const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}</span></div>`}).join('')}
+   <div class="cell"><span class="grow">Verbrannt</span><span class="v">ca. ${fmtN(sessionKcal(s))} kcal${sessionMin(s)?` · ${sessionMin(s)} Min.`:''}</span></div>
+   ${(s.entries||[]).map(e=>{ if(e.cardio) return `<div class="cell"><span class="grow">Velo<div class="s">${cardioTxt(e)}</div></span></div>`; const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}${ex.type==='min'?' Min.':''}</span></div>`}).join('')}
    <button class="cell tap red" data-del="${s._id}" style="justify-content:center">Training löschen</button></div>`;
 }
 
@@ -503,6 +507,8 @@ function renderProg(){
   $('#app').innerHTML=`
    <div class="large">Fortschritt</div>
    <div class="subhead">${sessions.length} Trainings insgesamt</div>
+   ${bodyCard()}
+   <div class="sh">Kraft</div>
    <div class="group"><label class="cell tap" style="position:relative"><span class="grow">Übung</span><span class="v" style="max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ex.n)}</span>${CHEV}
      <select id="exsel" style="position:absolute;inset:0;opacity:0;width:100%">${PLAN.map(d=>`<optgroup label="${esc(d.name)}">${d.ex.filter(hasWeight).map(e=>`<option value="${e.id}" ${e.id===progEx?'selected':''}>${esc(e.n)}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
    <div class="stats">
@@ -518,11 +524,78 @@ function renderProg(){
    <div class="sh">Steigerung pro Übung</div>
    <div class="group">${rows.length? rows.sort((a,b)=>b.diff-a.diff).map(r=>`<button class="cell tap" data-ex="${r.ex.id}"><span class="dot" style="background:${DAYCOL[r.d.id]||'var(--teal)'};margin:0"></span><span class="grow">${esc(r.ex.n)}<div class="s">${fmtW(r.start)} → ${fmtW(r.cur)} kg · ${r.n}×</div></span><b class="${r.diff>0?'up':r.diff<0?'dn':'v'}" style="font-variant-numeric:tabular-nums">${r.diff>0?'+':''}${fmtW(r.diff)}</b></button>`).join('') : '<div class="cell"><span class="v">Nach dem ersten Training siehst du hier deine Steigerung.</span></div>'}</div>`;
   $('#exsel').onchange=e=>{progEx=e.target.value;renderProg()};
+  bindBody();
   document.querySelectorAll('[data-ex]').forEach(r=>r.onclick=()=>{progEx=r.dataset.ex;render()});
   document.querySelectorAll('[data-sd]').forEach(b=>b.onclick=()=>editSteps(b.dataset.sd));
 }
 /* ===================== SCHRITTE ===================== */
-const fmtN=n=>Number(n||0).toLocaleString('de-CH');
+const fmtN=n=>Number(Math.round(n||0)).toLocaleString('de-CH');
+/* ===================== KÖRPER & KALORIEN ===================== */
+// Schätzung nach MET-Werten (Compendium of Physical Activities): kcal = MET × kg × Stunden
+const MET_BIKE=7.0, MET_STRENGTH=5.0, DEFAULT_KG=75;
+function kgOn(d){ const ks=Object.keys(weights).filter(k=>weights[k]>0).sort(); if(!ks.length) return null; let v=weights[ks[0]]; for(const k of ks){ if(k<=d) v=weights[k]; } return v; }
+const kgFor=d=>kgOn(d)||DEFAULT_KG;
+function curKg(){ const ks=Object.keys(weights).filter(k=>weights[k]>0).sort(); return ks.length?weights[ks[ks.length-1]]:null; }
+function cardioMinOf(s){ let m=0; for(const e of s.entries||[]){ if(e.cardio) m+=+e.min||0; else if((exById[e.ex]||{}).type==='min') m+=sum(e.reps); } return m; }
+function setsOf(s){ let n=0; for(const e of s.entries||[]){ if(!e.cardio && (exById[e.ex]||{}).type!=='min') n+=(e.reps||[]).length; } return n; }
+function strengthMin(s){ const c=cardioMinOf(s); if(s.end && s.end>s.ts){ const t=(s.end-s.ts)/60000-c; return Math.max(10,Math.min(120,Math.round(t))); } return Math.round(setsOf(s)*2.5); }
+function sessionMin(s){ return s.end&&s.end>s.ts ? Math.round((s.end-s.ts)/60000) : 0; }
+function sessionKcal(s){ const kg=kgFor(ymd(s.ts)); return MET_BIKE*kg*cardioMinOf(s)/60 + MET_STRENGTH*kg*strengthMin(s)/60; }
+function stepsKcal(n,d){ return n*kgFor(d)*0.0005; }
+function weekKcal(){ const ws=new Date();ws.setHours(0,0,0,0);ws.setDate(ws.getDate()-((ws.getDay()+6)%7)); return sessions.filter(s=>s.ts>=ws.getTime()).reduce((a,s)=>a+sessionKcal(s),0); }
+function bodyCard(){
+  const kg=curKg(), cm=+profile.height||0, ks=Object.keys(weights).filter(k=>weights[k]>0).sort();
+  const bmi=kg&&cm?kg/((cm/100)**2):null, first=ks.length?weights[ks[0]]:null, diff=kg&&first?kg-first:0;
+  const ws=new Date();ws.setHours(0,0,0,0);ws.setDate(ws.getDate()-((ws.getDay()+6)%7));
+  const mo=new Date();mo.setHours(0,0,0,0);mo.setDate(1);
+  const kcalW=weekKcal(), kcalM=sessions.filter(s=>s.ts>=mo.getTime()).reduce((a,s)=>a+sessionKcal(s),0);
+  const stepK=Object.keys(steps).filter(d=>d>=ymd(ws)).reduce((a,d)=>a+stepsKcal(steps[d]||0,d),0);
+  const pts=ks.slice(-12);
+  return `<div class="sh">Körper</div>
+   <div class="stats" style="margin-top:0">
+     <div><span>Gewicht</span><b>${kg?fmtW(kg):'–'}</b><span>${kg?`kg${diff?` · ${diff>0?'+':''}${fmtW(Math.round(diff*10)/10)}`:''}`:'noch leer'}</span></div>
+     <div><span>Grösse</span><b>${cm||'–'}</b><span>cm</span></div>
+     <div><span>BMI</span><b>${bmi?bmi.toFixed(1).replace('.',','):'–'}</b><span>${bmi?(bmi<18.5?'Untergewicht':bmi<25?'Normal':bmi<30?'Übergewicht':'Adipositas'):''}</span></div>
+   </div>
+   ${pts.length>1?`<div class="chartbox"><div class="plot" style="height:80px">${(()=>{const vs=pts.map(k=>weights[k]),mn=Math.min(...vs)-1,mx=Math.max(...vs)+1;return pts.map(k=>`<div class="b"><i style="height:${(weights[k]-mn)/(mx-mn)*100}%;opacity:1;background:var(--blue)"></i></div>`).join('')})()}</div><div class="lbls">${pts.map(k=>`<span>${+k.slice(8)}.${+k.slice(5,7)}.</span>`).join('')}</div></div>`:''}
+   <div class="group" style="margin-top:10px">
+     <button class="cell tap" id="addKg"><span class="grow">Gewicht eintragen</span><span class="v">${kg?fmtW(kg)+' kg':''}</span>${CHEV}</button>
+     <button class="cell tap" id="setCm"><span class="grow">Grösse</span><span class="v">${cm?cm+' cm':'eintragen'}</span>${CHEV}</button>
+   </div>
+   <div class="sh">Verbrannte Kalorien</div>
+   <div class="stats" style="margin-top:0">
+     <div><span>Training Woche</span><b>${fmtN(kcalW)}</b><span>kcal</span></div>
+     <div><span>Schritte Woche</span><b>${fmtN(stepK)}</b><span>kcal</span></div>
+     <div><span>Training Monat</span><b>${fmtN(kcalM)}</b><span>kcal</span></div>
+   </div>
+   <div class="sf">Schätzung aus Dauer, Velo-Minuten und Körpergewicht${kg?'':` (bis du dein Gewicht einträgst, mit ${DEFAULT_KG} kg gerechnet)`}. Krafttraining zählt mit der Zeit zwischen Start und «Training speichern».</div>`;
+}
+function bindBody(){
+  const a=$('#addKg'), c=$('#setCm'); if(!a) return;
+  a.onclick=()=>openSheet(`<div class="bar"><button data-close>Abbrechen</button><b>Gewicht</b><button class="strong" id="ok">Sichern</button></div>
+    <div class="inner"><div class="group" style="margin-top:12px">
+      <div class="fld"><label>Kilo</label><input inputmode="decimal" id="kgv" placeholder="z. B. 82,5" value="${curKg()?fmtW(curKg()):''}"><span class="v">kg</span></div>
+      <div class="fld"><label>Datum</label><input type="date" id="kgd" value="${ymd(Date.now())}" max="${ymd(Date.now())}" style="flex:1;border:0;background:transparent;color:var(--label);text-align:right;height:44px;font:inherit"></div>
+    </div><div class="sf">Am besten morgens, immer zur gleichen Zeit.</div></div>`,sh=>{
+      setTimeout(()=>sh.querySelector('#kgv').focus(),350);
+      sh.querySelector('#ok').onclick=async()=>{
+        const v=parseFloat(sh.querySelector('#kgv').value.replace(',','.')), d=sh.querySelector('#kgd').value||ymd(Date.now());
+        if(!(v>20&&v<400)){ sh.querySelector('#kgv').focus(); return; }
+        try{ await put('wt_'+d,{d,kg:Math.round(v*10)/10}); weights[d]=Math.round(v*10)/10; toast('Gewicht gesichert'); }catch(e){}
+        closeSheet(); render(true);
+      };
+    });
+  c.onclick=()=>openSheet(`<div class="bar"><button data-close>Abbrechen</button><b>Grösse</b><button class="strong" id="ok">Sichern</button></div>
+    <div class="inner"><div class="group" style="margin-top:12px"><div class="fld"><label>Grösse</label><input inputmode="numeric" id="cmv" placeholder="z. B. 180" value="${profile.height||''}"><span class="v">cm</span></div></div></div>`,sh=>{
+      setTimeout(()=>sh.querySelector('#cmv').focus(),350);
+      sh.querySelector('#ok').onclick=async()=>{
+        const v=parseInt(sh.querySelector('#cmv').value.replace(/\D/g,''),10);
+        if(!(v>100&&v<250)){ sh.querySelector('#cmv').focus(); return; }
+        try{ await put('profile',{...profile,height:v}); profile={...profile,height:v}; toast('Grösse gesichert'); }catch(e){}
+        closeSheet(); render(true);
+      };
+    });
+}
 function stepsCard(){
   const t=steps[ymd(Date.now())]||0, pct=Math.min(1,t/STEP_GOAL);
   const R=26,C=2*Math.PI*R;
@@ -573,7 +646,7 @@ function renderSteps(){
    <div class="hero">
     <div class="ringbox">
      <div class="ringwrap"><svg viewBox="0 0 132 132"><circle cx="66" cy="66" r="56" fill="none" stroke="var(--fill)" stroke-width="12"/><circle cx="66" cy="66" r="56" fill="none" stroke="var(--red)" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C*(1-Math.min(1,pct))}" ${v?'':'stroke-opacity="0"'} style="transition:stroke-dashoffset .5s"/></svg><div class="c"><b>${fmtN(v)}</b><span>Schritte</span></div></div>
-     <div class="grow"><div class="tag">${Math.round(pct*100)} % vom Ziel</div><div style="font-size:20px;font-weight:600;margin:4px 0 2px">${ok?'<span class="green">Ziel erreicht ✓</span>':`Noch ${fmtN(g-v)}`}</div><div class="meta">ca. ${(v*0.00075).toFixed(1).replace('.',',')} km</div></div>
+     <div class="grow"><div class="tag">${Math.round(pct*100)} % vom Ziel</div><div style="font-size:20px;font-weight:600;margin:4px 0 2px">${ok?'<span class="green">Ziel erreicht ✓</span>':`Noch ${fmtN(g-v)}`}</div><div class="meta">ca. ${(v*0.00075).toFixed(1).replace('.',',')} km · ca. ${fmtN(stepsKcal(v,k))} kcal</div></div>
     </div>
     <div class="q">SCHRITTE ÄNDERN</div>
     <div class="stepper"><div class="pm"><button data-sa="-500" aria-label="500 weniger">−</button></div>
