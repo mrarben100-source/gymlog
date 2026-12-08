@@ -324,7 +324,7 @@ function renderHome(){
    <div class="hero">
      <div class="tag">${pickDay?'Ausgewählt':'Heute dran'}</div>
      <div class="day"><span class="ring" style="background:${DAYCOL[day.id]||'var(--teal)'}"></span>${esc(day.name)}</div>
-     <div class="meta">${day.ex.length} Übungen · ${thisWeek}× trainiert diese Woche</div>
+     <div class="meta">Velo + ${day.ex.filter(e=>e.id!=='velo').length} Übungen · ${thisWeek}× trainiert diese Woche</div>
      <div style="margin-top:16px"><button class="btn" id="start">Training starten</button></div>
    </div>
    ${stepsCard()}
@@ -334,13 +334,42 @@ function renderHome(){
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{pickDay=b.dataset.d;renderHome()});
   $('#stepsBtn').onclick=()=>{tab='steps';stepDay=ymd(Date.now());render()};
   $('#start').onclick=()=>{
-    draft={day:day.id,ts:Date.now(),items:day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})};
+    draft={day:day.id,ts:Date.now(),items:[cardioItem(),...day.ex.filter(ex=>ex.id!=='velo').map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})]};
     pickDay=null; saveDraft(); render();
   };
 }
 
 function seg(kind,val){
   return `<div class="seg" data-k="${kind}">${[['m','Weniger'],['g','Gleich'],['p','Mehr']].map(([c,l])=>`<button data-c="${c}" class="${val===c?'on':''}">${l}</button>`).join('')}</div>`;
+}
+
+/* ===================== VELO (bei jedem Training) ===================== */
+const CARDIO_ID='velo15', PROFILES=[['Konstant','Konstant'],['Wechselnd','Wechselnd'],['Ansteigend','Ansteigend'],['Wechselnd ansteigend','Beides']];
+function lastCardio(){ for(let i=sessions.length-1;i>=0;i--){ const e=(sessions[i].entries||[]).find(x=>x.cardio); if(e) return {...e,ts:sessions[i].ts}; } return null; }
+function cardioItem(){ const l=lastCardio(); return {ex:CARDIO_ID,n:'Velo',cardio:1,min:l?.min??15,stufe:l?.stufe??12,profil:l?.profil??'Wechselnd ansteigend',g1:l?.g1??'',g2:l?.g2??'',reps:[],done:false,skip:false}; }
+function cardioTxt(e){ const g=(e.g1!==''&&e.g1!=null)||(e.g2!==''&&e.g2!=null) ? ` · Steigung ${e.g1||0}–${e.g2||0}` : ''; return `${e.min} Min. · Stufe ${e.stufe}${e.profil?' · '+esc(e.profil.toLowerCase()):''}${g}`; }
+function cardioCard(it,idx){
+  if(it.done||it.skip) return `<div class="ex" data-i="${idx}" style="padding:12px 16px"><div class="done-row"><span class="check ${it.skip?'skip':''}">${it.skip?'':CHECK}</span><div style="flex:1;min-width:0"><div style="font-weight:600">Velo</div><div class="note" style="font-size:15px;color:var(--sec)">${it.skip?'Übersprungen':cardioTxt(it)}</div></div><button class="btn gray sm" data-act="edit">Ändern</button></div></div>`;
+  const l=lastCardio();
+  return `<div class="ex" data-i="${idx}">
+    <h3>Velo</h3><div class="note">Bei jedem Training · Aufwärmen</div>
+    <div class="last">${l?`Letztes Mal · ${fmtDate(l.ts)}<br><b>${cardioTxt(l)}</b>`:'Erstes Mal · Startwerte 15 Min. auf Stufe 12'}</div>
+    <div class="sets" style="margin-top:12px">
+      <div><label>Minuten</label><input data-cf="min" inputmode="numeric" value="${it.min}"></div>
+      <div><label>Stufe</label><input data-cf="stufe" inputmode="numeric" value="${it.stufe}"></div>
+    </div>
+    <div class="q">STEIGUNG</div>
+    <div class="seg">${PROFILES.map(([v,l])=>`<button data-pf="${v}" class="${it.profil===v?'on':''}">${l}</button>`).join('')}</div>
+    <div class="sets" style="margin-top:10px">
+      <div><label>Steigung von</label><input data-cf="g1" inputmode="numeric" placeholder="–" value="${it.g1}"></div>
+      <div><label>bis</label><input data-cf="g2" inputmode="numeric" placeholder="–" value="${it.g2}"></div>
+    </div>
+    <div class="exfoot"><button class="btn gray sm" data-act="skip">Überspringen</button><span style="flex:1"></span><button class="btn sm" data-act="done">Erledigt</button></div>
+  </div>`;
+}
+function bindCardio(card,it){
+  card.querySelectorAll('[data-pf]').forEach(b=>b.onclick=()=>{ it.profil=b.dataset.pf; saveDraft(); render(true); });
+  card.querySelectorAll('[data-cf]').forEach(inp=>{ inp.onfocus=()=>inp.select(); inp.onchange=()=>{ const k=inp.dataset.cf, v=parseInt(inp.value.replace(/\D/g,''),10); it[k]= isNaN(v) ? (k==='g1'||k==='g2'?'':0) : v; saveDraft(); render(true); }; });
 }
 
 function renderWorkout(){
@@ -350,6 +379,7 @@ function renderWorkout(){
   let h=`<div class="large">${esc(day.name)}</div><div class="subhead">${done} von ${draft.items.length} Übungen erledigt</div>
     <div class="progress"><i style="width:${done/draft.items.length*100}%"></i></div>`;
   draft.items.forEach((it,idx)=>{
+    if(it.cardio){ h+=cardioCard(it,idx); return; }
     const ex=exById[it.ex]||{id:it.ex,n:it.n}; const last=lastFor(it.ex);
     const hw=hasWeight(ex), unit=unitOf(ex);
     if(it.done||it.skip){
@@ -376,7 +406,9 @@ function renderWorkout(){
 
   const relChoice=(v,base)=> v===base?'g':(v>base?'p':'m');
   document.querySelectorAll('.ex').forEach(card=>{
-    const it=draft.items[+card.dataset.i]; const ex=exById[it.ex]||{id:it.ex}; const base=startVals(ex);
+    const it=draft.items[+card.dataset.i];
+    if(it.cardio){ bindCardio(card,it); card.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{ const a=b.dataset.act; if(a==='skip'){it.skip=true;it.done=false} if(a==='done'){it.done=true;it.skip=false} if(a==='edit'){it.done=false;it.skip=false} saveDraft(); render(true); }); return; }
+    const ex=exById[it.ex]||{id:it.ex}; const base=startVals(ex);
     card.querySelectorAll('.seg').forEach(sg=>sg.querySelectorAll('button').forEach(b=>b.onclick=()=>{
       const c=b.dataset.c, k=sg.dataset.k;
       if(k==='w'){ it.wc=c; const bw=base.w??0; it.w = c==='g'?bw : c==='p'? +(bw+STEP).toFixed(2) : Math.max(0,+(bw-STEP).toFixed(2)); }
@@ -404,7 +436,7 @@ function renderWorkout(){
     });
   });
   const finish=async()=>{
-    const entries=draft.items.filter(i=>i.done).map(i=>({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number)}));
+    const entries=draft.items.filter(i=>i.done).map(i=> i.cardio ? {ex:i.ex,n:'Velo',cardio:1,min:+i.min||0,stufe:+i.stufe||0,profil:i.profil,g1:i.g1,g2:i.g2,w:null,reps:[+i.min||0]} : ({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number)}));
     if(!entries.length){ toast('Noch keine Übung erledigt'); return; }
     await saveSession({day:draft.day,ts:draft.ts,entries});
     draft=null; saveDraft(); toast('Gespeichert 💪'); render();
@@ -447,7 +479,7 @@ function sessionCard(s){
   const day=dayOf(s.day);
   return `<div class="group">
    <div class="cell"><span class="icon" style="background:${DAYCOL[s.day]||'var(--teal)'}">${CHECK}</span><span class="grow" style="font-weight:600">${esc(day?.name||'Training')}</span><span class="v">${new Date(s.ts).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}</span></div>
-   ${(s.entries||[]).map(e=>{const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}</span></div>`}).join('')}
+   ${(s.entries||[]).map(e=>{ if(e.cardio) return `<div class="cell"><span class="grow">Velo<div class="s">${cardioTxt(e)}</div></span></div>`; const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}</span></div>`}).join('')}
    <button class="cell tap red" data-del="${s._id}" style="justify-content:center">Training löschen</button></div>`;
 }
 
