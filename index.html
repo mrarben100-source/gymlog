@@ -538,8 +538,10 @@ const kgFor=d=>kgOn(d)||DEFAULT_KG;
 function curKg(){ const ks=Object.keys(weights).filter(k=>weights[k]>0).sort(); return ks.length?weights[ks[ks.length-1]]:null; }
 function cardioMinOf(s){ let m=0; for(const e of s.entries||[]){ if(e.cardio) m+=+e.min||0; else if((exById[e.ex]||{}).type==='min') m+=sum(e.reps); } return m; }
 function setsOf(s){ let n=0; for(const e of s.entries||[]){ if(!e.cardio && (exById[e.ex]||{}).type!=='min') n+=(e.reps||[]).length; } return n; }
-function strengthMin(s){ const c=cardioMinOf(s); if(s.end && s.end>s.ts){ const t=(s.end-s.ts)/60000-c; return Math.max(10,Math.min(120,Math.round(t))); } return Math.round(setsOf(s)*2.5); }
-function sessionMin(s){ return s.end&&s.end>s.ts ? Math.round((s.end-s.ts)/60000) : 0; }
+const TYPICAL_MIN=75; // übliches Training 1–1,5 h
+function totalMin(s){ const t=s.end&&s.end>s.ts?(s.end-s.ts)/60000:0; return t>=30 ? Math.min(120,t) : TYPICAL_MIN; } // unter 30 Min. = nachträglich erfasst → typische Dauer
+function strengthMin(s){ return Math.max(0,Math.round(totalMin(s)-cardioMinOf(s))); }
+function sessionMin(s){ return Math.round(totalMin(s)); }
 function sessionKcal(s){ const kg=kgFor(ymd(s.ts)); return MET_BIKE*kg*cardioMinOf(s)/60 + MET_STRENGTH*kg*strengthMin(s)/60; }
 function stepsKcal(n,d){ return n*kgFor(d)*0.0005; }
 function weekKcal(){ const ws=new Date();ws.setHours(0,0,0,0);ws.setDate(ws.getDate()-((ws.getDay()+6)%7)); return sessions.filter(s=>s.ts>=ws.getTime()).reduce((a,s)=>a+sessionKcal(s),0); }
@@ -568,7 +570,7 @@ function bodyCard(){
      <div><span>Schritte Woche</span><b>${fmtN(stepK)}</b><span>kcal</span></div>
      <div><span>Training Monat</span><b>${fmtN(kcalM)}</b><span>kcal</span></div>
    </div>
-   <div class="sf">Schätzung aus Dauer, Velo-Minuten und Körpergewicht${kg?'':` (bis du dein Gewicht einträgst, mit ${DEFAULT_KG} kg gerechnet)`}. Krafttraining zählt mit der Zeit zwischen Start und «Training speichern».</div>`;
+   <div class="sf">Schätzung aus Dauer, Velo-Minuten und Körpergewicht${kg?'':` (bis du dein Gewicht einträgst, mit ${DEFAULT_KG} kg gerechnet)`}. Dauer = Zeit zwischen Start und «Training speichern» (max. 2 Std.). Wurde das Training erst nachträglich erfasst, rechnet die App mit 75 Min.</div>`;
 }
 function bindBody(){
   const a=$('#addKg'), c=$('#setCm'); if(!a) return;
