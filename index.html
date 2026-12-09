@@ -232,7 +232,7 @@ function lsGet(k,def){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
 
-let uid=null, sessions=[], steps={}, weights={}, profile={};
+let uid=null, sessions=[], steps={}, weights={}, profile={}, pushToken='';
 const STEP_GOAL=10000;
 const ymd=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 async function saveSteps(d,n){ await put('st_'+d,{d,n}); steps[d]=n; }
@@ -243,6 +243,7 @@ async function loadData(){
   steps={}; data.filter(r=>r.id.startsWith('st_')).forEach(r=>{steps[r.data.d]=r.data.n});
   weights={}; data.filter(r=>r.id.startsWith('wt_')).forEach(r=>{weights[r.data.d]=r.data.kg});
   const pr=data.find(r=>r.id==='profile'); profile=pr?pr.data:{};
+  const pt=data.find(r=>r.id==='pushtoken'); pushToken=pt?pt.data.t:'';
   const p = data.find(r=>r.id==='plan');
   PLAN = (p && Array.isArray(p.data.days) && p.data.days.length) ? p.data.days : JSON.parse(JSON.stringify(DEFAULT_PLAN));
   indexPlan(); sortSessions();
@@ -702,6 +703,13 @@ function renderSteps(){
      <div class="gl" style="bottom:${g/mx*100}%"><span>Ziel ${fmtN(g)}</span></div>
      ${week.map((x,i)=>`<button class="b ${x===k?'sel':''}" data-k="${x}" aria-label="${fmtN(wv[i])} Schritte"><i style="height:${wv[i]/mx*100}%"></i></button>`).join('')}
    </div><div class="lbls">${week.map(x=>`<span class="${x===today?'t':''}">${new Date(x+'T12:00').toLocaleDateString('de-CH',{weekday:'short'}).slice(0,2)}</span>`).join('')}</div></div>
+   <div class="sh">Automatisch im Hintergrund</div>
+   <div class="group">${pushToken?`
+     <div class="cell"><span class="grow">Dein Schlüssel für den Kurzbefehl<div class="s" style="word-break:break-all;font-family:ui-monospace,monospace;font-size:13px">${esc(pushToken)}</div></span></div>
+     <button class="cell tap blue" id="cpTok" style="justify-content:center">Schlüssel kopieren</button>
+     <button class="cell tap red" id="newTok" style="justify-content:center">Neuen Schlüssel erzeugen</button>`
+     :`<button class="cell tap blue" id="newTok" style="justify-content:center">Schlüssel für Kurzbefehl erzeugen</button>`}</div>
+   <div class="sf">Mit diesem Schlüssel schickt der Kurzbefehl deine Schritte direkt an die App, ohne Safari zu öffnen. Behalte ihn für dich.</div>
    ${hist.length?`<div class="sh">Verlauf</div><div class="group">${hist.map(x=>`<button class="cell tap" data-hk="${x}"><span class="grow">${new Date(x+'T12:00').toLocaleDateString('de-CH',{weekday:'short',day:'numeric',month:'short'})}</span><span class="v" style="font-variant-numeric:tabular-nums;${steps[x]>=g?'color:var(--green)':''}">${fmtN(steps[x])}</span>${CHEV}</button>`).join('')}</div>`:''}
    <div style="height:16px"></div>`;
   const setV=async n=>{ n=Math.max(0,Math.round(n||0)); try{ await saveSteps(k,n); if(n>=g&&v<g) toast('Tagesziel erreicht 🎉'); }catch(e){} render(true); };
@@ -711,6 +719,10 @@ function renderSteps(){
   document.querySelectorAll('.plot [data-k]').forEach(b=>b.onclick=()=>{stepDay=b.dataset.k;render(true)});
   document.querySelectorAll('[data-hk]').forEach(b=>b.onclick=()=>{stepDay=b.dataset.hk;render()});
   $('#sprev').onclick=()=>{stepDay=ymdAdd(k,-1);render(true)};
+  const mk=async()=>{ const a=new Uint8Array(24); crypto.getRandomValues(a); const t=[...a].map(x=>x.toString(16).padStart(2,'0')).join('');
+    try{ await put('pushtoken',{t}); pushToken=t; toast('Schlüssel erzeugt'); render(true); }catch(e){} };
+  $('#newTok').onclick=()=> pushToken ? actionSheet('Neuen Schlüssel erzeugen? Der alte funktioniert dann nicht mehr – du musst ihn im Kurzbefehl ersetzen.',[{t:'Neuen Schlüssel erzeugen',red:1,f:mk}]) : mk();
+  const cp=$('#cpTok'); if(cp) cp.onclick=async()=>{ try{ await navigator.clipboard.writeText(pushToken); toast('Kopiert'); }catch(e){ toast('Kopieren ging nicht – Schlüssel lange drücken'); } };
   $('#snext').onclick=()=>{ if(k!==today){stepDay=ymdAdd(k,1);render(true)} };
 }
 function stepsChart(){
