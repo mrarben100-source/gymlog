@@ -38,3 +38,6 @@ $$;
 
 revoke all on function public.gymlog_push_steps(text, integer, date) from public;
 grant execute on function public.gymlog_push_steps(text, integer, date) to anon, authenticated;
+
+-- API sofort neu laden, damit der Kurzbefehl die Funktion findet
+notify pgrst, 'reload schema';
