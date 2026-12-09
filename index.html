@@ -440,11 +440,14 @@ function renderWorkout(){
   const finish=async()=>{
     const entries=draft.items.filter(i=>i.done).map(i=> i.cardio ? {ex:i.ex,n:'Velo',cardio:1,min:+i.min||0,stufe:+i.stufe||0,profil:i.profil,g1:i.g1,g2:i.g2,w:null,reps:[+i.min||0]} : ({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number)}));
     if(!entries.length){ toast('Noch keine Übung erledigt'); return; }
-    const ses={day:draft.day,ts:draft.ts,end:Date.now(),entries};
+    const ses={day:draft.day,ts:draft.ts,end:Date.now(),entries}; if(draft._id) ses._id=draft._id;
     await saveSession(ses);
     draft=null; saveDraft(); toast(`Gespeichert 💪 · ca. ${fmtN(sessionKcal(ses))} kcal`); render();
   };
-  $('#finish').onclick=finish; $('#finishTop').onclick=finish;
+  const askFinish=()=>{ if(!draft.items.some(i=>i.done)){ toast('Noch keine Übung erledigt'); return; }
+    const open=draft.items.filter(i=>!i.done&&!i.skip).length;
+    actionSheet(open?`Noch ${open} ${open===1?'Übung':'Übungen'} offen. Training wirklich beenden und speichern?`:'Training beenden und speichern?',[{t:'Training speichern',f:finish}]); };
+  $('#finish').onclick=askFinish; $('#finishTop').onclick=askFinish;
   $('#cancel').onclick=()=>actionSheet('Training abbrechen? Nicht gespeicherte Eingaben gehen verloren.',[{t:'Training verwerfen',red:1,f:()=>{draft=null;saveDraft();render()}}]);
 }
 
@@ -476,7 +479,38 @@ function renderCal(){
   $('#prev').onclick=()=>{calMonth.setMonth(m-1);renderCal()};
   $('#next').onclick=()=>{calMonth.setMonth(m+1);renderCal()};
   document.querySelectorAll('.cal .d[data-k]').forEach(c=>c.onclick=()=>{calSel=c.dataset.k;render(true)});
+  document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=()=>resumeSession(sessions.find(x=>x._id===b.dataset.resume)));
+  document.querySelectorAll('[data-time]').forEach(b=>b.onclick=()=>editSessionTime(sessions.find(x=>x._id===b.dataset.time)));
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>actionSheet('Dieses Training löschen?',[{t:'Training löschen',red:1,f:async()=>{await deleteSession(b.dataset.del);toast('Gelöscht');render(true)}}]));
+}
+function resumeSession(s){
+  if(!s) return;
+  if(draft){ toast('Zuerst das laufende Training beenden'); return; }
+  const day=dayOf(s.day), ents=s.entries||[], items=[];
+  const c=ents.find(e=>e.cardio);
+  items.push(c?{...cardioItem(),min:c.min,stufe:c.stufe,profil:c.profil,g1:c.g1??'',g2:c.g2??'',done:true}:cardioItem());
+  (day?day.ex:[]).forEach(ex=>{ const e=ents.find(x=>x.ex===ex.id&&!x.cardio);
+    if(e) items.push({ex:ex.id,n:ex.n,w:e.w,reps:[...e.reps],wc:'g',rc:'g',done:true,skip:false});
+    else { const v=startVals(ex); items.push({ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}); } });
+  ents.filter(e=>!e.cardio&&!items.some(i=>i.ex===e.ex)).forEach(e=>items.push({ex:e.ex,n:e.n,w:e.w,reps:[...e.reps],wc:'g',rc:'g',done:true,skip:false}));
+  draft={day:s.day,ts:s.ts,_id:s._id,items}; saveDraft(); tab='home'; render(); toast('Training weitergeführt');
+}
+function editSessionTime(s){
+  if(!s) return;
+  const d=new Date(s.ts), hm=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  openSheet(`<div class="bar"><button data-close>Abbrechen</button><b>Zeit korrigieren</b><button class="strong" id="ok">Sichern</button></div>
+   <div class="inner"><div class="group" style="margin-top:12px">
+     <div class="fld"><label>Start</label><input type="time" id="tst" value="${hm}" style="flex:1;border:0;background:transparent;color:var(--label);text-align:right;height:44px;font:inherit"></div>
+     <div class="fld"><label>Dauer</label><input inputmode="numeric" id="tdu" value="${sessionMin(s)}"><span class="v">Min.</span></div>
+   </div><div class="sf">Die Kalorien werden mit der neuen Dauer berechnet.</div></div>`,sh=>{
+    sh.querySelector('#ok').onclick=async()=>{
+      const [h,m]=(sh.querySelector('#tst').value||hm).split(':').map(Number), du=parseInt(sh.querySelector('#tdu').value.replace(/\D/g,''),10);
+      if(!(du>0&&du<=300)){ sh.querySelector('#tdu').focus(); return; }
+      const nd=new Date(s.ts); nd.setHours(h,m,0,0);
+      try{ await saveSession({...s,ts:nd.getTime(),end:nd.getTime()+du*60000,fixed:1}); toast('Zeit gesichert'); }catch(e){}
+      closeSheet(); render(true);
+    };
+  });
 }
 function sessionCard(s){
   const day=dayOf(s.day);
@@ -484,6 +518,8 @@ function sessionCard(s){
    <div class="cell"><span class="icon" style="background:${DAYCOL[s.day]||'var(--teal)'}">${CHECK}</span><span class="grow" style="font-weight:600">${esc(day?.name||'Training')}</span><span class="v">${new Date(s.ts).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}</span></div>
    <div class="cell"><span class="grow">Verbrannt</span><span class="v">ca. ${fmtN(sessionKcal(s))} kcal${sessionMin(s)?` · ${sessionMin(s)} Min.`:''}</span></div>
    ${(s.entries||[]).map(e=>{ if(e.cardio) return `<div class="cell"><span class="grow">Velo<div class="s">${cardioTxt(e)}</div></span></div>`; const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}${ex.type==='min'?' Min.':''}</span></div>`}).join('')}
+   <button class="cell tap blue" data-resume="${s._id}" style="justify-content:center">Training weiterführen</button>
+   <button class="cell tap blue" data-time="${s._id}" style="justify-content:center">Zeit korrigieren</button>
    <button class="cell tap red" data-del="${s._id}" style="justify-content:center">Training löschen</button></div>`;
 }
 
@@ -539,7 +575,7 @@ function curKg(){ const ks=Object.keys(weights).filter(k=>weights[k]>0).sort(); 
 function cardioMinOf(s){ let m=0; for(const e of s.entries||[]){ if(e.cardio) m+=+e.min||0; else if((exById[e.ex]||{}).type==='min') m+=sum(e.reps); } return m; }
 function setsOf(s){ let n=0; for(const e of s.entries||[]){ if(!e.cardio && (exById[e.ex]||{}).type!=='min') n+=(e.reps||[]).length; } return n; }
 const TYPICAL_MIN=75; // übliches Training 1–1,5 h
-function totalMin(s){ const t=s.end&&s.end>s.ts?(s.end-s.ts)/60000:0; return t>=30 ? Math.min(120,t) : TYPICAL_MIN; } // unter 30 Min. = nachträglich erfasst → typische Dauer
+function totalMin(s){ const t=s.end&&s.end>s.ts?(s.end-s.ts)/60000:0; return s.fixed&&t>0 ? Math.min(300,t) : t>=30 ? Math.min(120,t) : TYPICAL_MIN; } // unter 30 Min. = nachträglich erfasst → typische Dauer
 function strengthMin(s){ return Math.max(0,Math.round(totalMin(s)-cardioMinOf(s))); }
 function sessionMin(s){ return Math.round(totalMin(s)); }
 function sessionKcal(s){ const kg=kgFor(ymd(s.ts)); return MET_BIKE*kg*cardioMinOf(s)/60 + MET_STRENGTH*kg*strengthMin(s)/60; }
