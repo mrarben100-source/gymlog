@@ -232,7 +232,7 @@ function lsGet(k,def){try{const v=localStorage.getItem(k);return v?JSON.parse(v)
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function lsDel(k){try{localStorage.removeItem(k)}catch(e){}}
 
-let uid=null, sessions=[], steps={}, weights={}, profile={}, pushToken='';
+let uid=null, sessions=[], steps={}, weights={}, profile={}, pushToken='', hworks=[];
 const STEP_GOAL=10000;
 const ymd=d=>{d=new Date(d);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 async function saveSteps(d,n){ await put('st_'+d,{d,n}); steps[d]=n; }
@@ -244,6 +244,7 @@ async function loadData(){
   weights={}; data.filter(r=>r.id.startsWith('wt_')).forEach(r=>{weights[r.data.d]=r.data.kg});
   const pr=data.find(r=>r.id==='profile'); profile=pr?pr.data:{};
   const pt=data.find(r=>r.id==='pushtoken'); pushToken=pt?pt.data.t:'';
+  hworks=data.filter(r=>r.id.startsWith('hw_')).map(r=>({...r.data,ts:new Date(r.data.start).getTime()})).filter(w=>w.ts>0).sort((a,b)=>a.ts-b.ts);
   const p = data.find(r=>r.id==='plan');
   PLAN = (p && Array.isArray(p.data.days) && p.data.days.length) ? p.data.days : JSON.parse(JSON.stringify(DEFAULT_PLAN));
   indexPlan(); sortSessions();
@@ -462,8 +463,8 @@ function renderCal(){
   let cells=['MO','DI','MI','DO','FR','SA','SO'].map(d=>`<div class="h">${d}</div>`).join('');
   for(let i=0;i<first;i++) cells+=`<div></div>`;
   for(let d=1;d<=n;d++){
-    const k=y+'-'+(m+1)+'-'+d; const ss=byDay[k];
-    cells+=`<div class="d ${k===todayK?'today':''} ${k===calSel?'sel':''}" data-k="${k}"><span>${d}</span>${ss?`<i style="background:${DAYCOL[ss[0].day]||'var(--teal)'}"></i>`:''}</div>`;
+    const k=y+'-'+(m+1)+'-'+d; const ss=byDay[k], hw=!ss&&hworks.some(w=>dayKey(w.ts)===k);
+    cells+=`<div class="d ${k===todayK?'today':''} ${k===calSel?'sel':''}" data-k="${k}"><span>${d}</span>${ss?`<i style="background:${DAYCOL[ss[0].day]||'var(--teal)'}"></i>`:hw?'<i style="background:var(--teal)"></i>':''}</div>`;
   }
   const sel=calSel&&byDay[calSel];
   const selDate=calSel?new Date(...calSel.split('-').map((v,i)=>i===1?v-1:+v)):null;
@@ -476,7 +477,8 @@ function renderCal(){
    </div>
    <div class="sf">${PLAN.map(d=>`<span style="margin-right:12px;white-space:nowrap"><span class="dot" style="background:${DAYCOL[d.id]||'var(--teal)'}"></span>${esc(d.name)}</span>`).join('')}</div>
    ${selDate?`<div class="sh">${selDate.toLocaleDateString('de-CH',{weekday:'long',day:'numeric',month:'long'})}</div>`:''}
-   ${sel? sel.map(sessionCard).join('<div style="height:12px"></div>') : (selDate?'<div class="group"><div class="cell"><span class="v">Kein Training</span></div></div>':'')}`;
+   ${sel? sel.map(sessionCard).join('<div style="height:12px"></div>') : (selDate&&!hworks.some(w=>dayKey(w.ts)===calSel)?'<div class="group"><div class="cell"><span class="v">Kein Training</span></div></div>':'')}
+   ${calSel?hworks.filter(w=>dayKey(w.ts)===calSel).map(hwCard).join(''):''}`;
   $('#prev').onclick=()=>{calMonth.setMonth(m-1);renderCal()};
   $('#next').onclick=()=>{calMonth.setMonth(m+1);renderCal()};
   document.querySelectorAll('.cal .d[data-k]').forEach(c=>c.onclick=()=>{calSel=c.dataset.k;render(true)});
@@ -581,13 +583,18 @@ function strengthMin(s){ return Math.max(0,Math.round(totalMin(s)-cardioMinOf(s)
 function sessionMin(s){ return Math.round(totalMin(s)); }
 function sessionKcal(s){ const kg=kgFor(ymd(s.ts)); return MET_BIKE*kg*cardioMinOf(s)/60 + MET_STRENGTH*kg*strengthMin(s)/60; }
 function stepsKcal(n,d){ return n*kgFor(d)*0.0005; }
-function weekKcal(){ const ws=new Date();ws.setHours(0,0,0,0);ws.setDate(ws.getDate()-((ws.getDay()+6)%7)); return sessions.filter(s=>s.ts>=ws.getTime()).reduce((a,s)=>a+sessionKcal(s),0); }
+// Trainings aus Health (z. B. Rad). Liegt eines innerhalb eines Gym-Trainings, ist es dort schon gezählt.
+function hwInGym(w){ return sessions.some(s=>w.ts>=s.ts-5*60000 && w.ts<=(s.end||s.ts+totalMin(s)*60000)); }
+function hwKcal(w){ return w.kcal>0 ? w.kcal : MET_BIKE*kgFor(ymd(w.ts))*(+w.min||0)/60; }
+function kcalSince(t){ return sessions.filter(s=>s.ts>=t).reduce((a,s)=>a+sessionKcal(s),0) + hworks.filter(w=>w.ts>=t&&!hwInGym(w)).reduce((a,w)=>a+hwKcal(w),0); }
+function weekKcal(){ const ws=new Date();ws.setHours(0,0,0,0);ws.setDate(ws.getDate()-((ws.getDay()+6)%7)); return kcalSince(ws.getTime()); }
+function hwCard(w){ return `<div class="group" style="margin-top:12px"><div class="cell"><span class="icon" style="background:var(--teal)">${CHECK}</span><span class="grow" style="font-weight:600">${esc(w.type||'Rad')} <span class="v" style="font-weight:400">· aus Health</span><div class="s">${new Date(w.ts).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})} · ${fmtN(w.min)} Min.${w.km>0?` · ${String(w.km).replace('.',',')} km`:''} · ca. ${fmtN(hwKcal(w))} kcal${hwInGym(w)?' · im Gym-Training enthalten':''}</div></span></div></div>`; }
 function bodyCard(){
   const kg=curKg(), cm=+profile.height||0, ks=Object.keys(weights).filter(k=>weights[k]>0).sort();
   const bmi=kg&&cm?kg/((cm/100)**2):null, first=ks.length?weights[ks[0]]:null, diff=kg&&first?kg-first:0;
   const ws=new Date();ws.setHours(0,0,0,0);ws.setDate(ws.getDate()-((ws.getDay()+6)%7));
   const mo=new Date();mo.setHours(0,0,0,0);mo.setDate(1);
-  const kcalW=weekKcal(), kcalM=sessions.filter(s=>s.ts>=mo.getTime()).reduce((a,s)=>a+sessionKcal(s),0);
+  const kcalW=weekKcal(), kcalM=kcalSince(mo.getTime());
   const stepK=Object.keys(steps).filter(d=>d>=ymd(ws)).reduce((a,d)=>a+stepsKcal(steps[d]||0,d),0);
   const pts=ks.slice(-12);
   return `<div class="sh">Körper</div>
@@ -607,7 +614,7 @@ function bodyCard(){
      <div><span>Schritte Woche</span><b>${fmtN(stepK)}</b><span>kcal</span></div>
      <div><span>Training Monat</span><b>${fmtN(kcalM)}</b><span>kcal</span></div>
    </div>
-   <div class="sf">Schätzung aus Dauer, Velo-Minuten und Körpergewicht${kg?'':` (bis du dein Gewicht einträgst, mit ${DEFAULT_KG} kg gerechnet)`}. Dauer = Zeit zwischen Start und «Training speichern» (max. 2 Std.). Wurde das Training erst nachträglich erfasst, rechnet die App mit 75 Min.</div>`;
+   <div class="sf">Schätzung aus Dauer, Velo-Minuten und Körpergewicht, Rad-Trainings aus Health mit deren Kalorien${kg?'':` (bis du dein Gewicht einträgst, mit ${DEFAULT_KG} kg gerechnet)`}. Dauer = Zeit zwischen Start und «Training speichern» (max. 2 Std.). Wurde das Training erst nachträglich erfasst, rechnet die App mit 75 Min.</div>`;
 }
 function bindBody(){
   const a=$('#addKg'), c=$('#setCm'); if(!a) return;
