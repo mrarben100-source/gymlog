@@ -83,6 +83,10 @@ main{max-width:600px;margin:0 auto;padding:0 16px}
 .sets label{display:block;font-size:11px;color:var(--sec);font-weight:500}
 .sets input{width:100%;border:0;background:transparent;color:var(--label);font-size:22px;font-weight:600;text-align:center;padding:0;font-variant-numeric:tabular-nums}
 .sets input:focus{outline:none;color:var(--blue)}
+.sets input.kg{font-size:15px;font-weight:500;color:var(--sec);border-top:1px solid var(--sep,rgba(60,60,67,.18));padding-top:3px;margin-top:2px}
+.sets input.kg:focus{color:var(--blue)}
+.sets small{display:block;font-size:10px;color:var(--ter,var(--sec))}
+.linkbtn{background:none;border:0;color:var(--blue);font-size:15px;padding:8px 0 0;cursor:pointer}
 .exfoot{display:flex;gap:8px;margin-top:16px;align-items:center}
 .done-row{display:flex;align-items:center;gap:12px}
 .check{width:24px;height:24px;border-radius:50%;background:var(--green);display:flex;align-items:center;justify-content:center;flex:none}
@@ -286,14 +290,19 @@ function dayOf(id){return PLAN.find(d=>d.id===id)}
 function nextDayId(){ if(!sessions.length) return PLAN[0].id; const last=sessions[sessions.length-1].day; const i=PLAN.findIndex(d=>d.id===last); return PLAN[(i+1)%PLAN.length].id; }
 const hasWeight=ex=>ex.type!=='min'&&ex.type!=='bw';
 const unitOf=ex=>ex.type==='min'?'Min.':'Wdh.';
-function history(exId){ const out=[]; for(const s of sessions){ const e=(s.entries||[]).find(x=>x.ex===exId&&!x.skip); if(e) out.push({ts:s.ts,w:e.w,reps:e.reps}); } return out; }
+function history(exId){ const out=[]; for(const s of sessions){ const e=(s.entries||[]).find(x=>x.ex===exId&&!x.skip); if(e) out.push({ts:s.ts,w:e.w,reps:e.reps,ws:e.ws}); } return out; }
 function lastFor(exId){ const h=history(exId); return h[h.length-1]||null; }
 function startVals(ex){
   const last=lastFor(ex.id);
-  if(last) return {w:last.w,reps:[...last.reps]};
+  if(last) return {w:last.w,reps:[...last.reps],ws:hasWs(last)?[...last.ws]:undefined};
   return {w:hasWeight(ex)?(ex.w??0):null, reps:Array(ex.sets||3).fill(ex.reps||12)};
 }
 const sum=a=>a.reduce((x,y)=>x+(+y||0),0);
+const hasWs=e=>Array.isArray(e?.ws)&&e.ws.length>0;
+const mixedWs=e=>hasWs(e)&&e.ws.some(x=>+x!==+e.ws[0]);
+function setsTxt(e,ex,unit){ if(mixedWs(e)) return e.reps.map((r,i)=>`${fmtW(e.ws[i]??e.w)}×${r}`).join(' · ')+` (kg × ${unit})`; return `${hasWeight(ex)?`${ex.je?'je ':''}${fmtW(e.w)} kg · `:''}${e.reps.join(' / ')} ${unit}`; }
+function volOf(e){ return sum((e.reps||[]).map((r,i)=>(+r||0)*(+(hasWs(e)?(e.ws[i]??e.w):e.w)||0))); }
+function syncW(it){ if(hasWs(it)){ while(it.ws.length<it.reps.length) it.ws.push(it.ws[it.ws.length-1]??it.w??0); it.ws.length=it.reps.length; it.w=Math.max(0,...it.ws.map(x=>+x||0)); } }
 function setBar(title,l='',r=''){ $('#tt').textContent=title; $('#tl').innerHTML=l; $('#tr').innerHTML=r; }
 window.addEventListener('scroll',()=>$('#topbar').classList.toggle('scrolled',scrollY>30),{passive:true});
 
@@ -338,7 +347,7 @@ function renderHome(){
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{pickDay=b.dataset.d;renderHome()});
   $('#stepsBtn').onclick=()=>{tab='steps';stepDay=ymd(Date.now());render()};
   $('#start').onclick=()=>{
-    draft={day:day.id,ts:Date.now(),items:[cardioItem(),...day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}})]};
+    draft={day:day.id,ts:Date.now(),items:[cardioItem(),...day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}})]};
     pickDay=null; saveDraft(); render();
   };
 }
@@ -387,21 +396,22 @@ function renderWorkout(){
     const ex=exById[it.ex]||{id:it.ex,n:it.n}; const last=lastFor(it.ex);
     const hw=hasWeight(ex), unit=unitOf(ex);
     if(it.done||it.skip){
-      h+=`<div class="ex" data-i="${idx}" style="padding:12px 16px"><div class="done-row"><span class="check ${it.skip?'skip':''}">${it.skip?'':CHECK}</span><div style="flex:1;min-width:0"><div style="font-weight:600">${esc(ex.n)}</div><div class="note" style="font-size:15px;color:var(--sec)">${it.skip?'Übersprungen':`${hw?`${ex.je?'je ':''}${fmtW(it.w)} kg · `:''}${it.reps.join(' / ')} ${unit}`}</div></div><button class="btn gray sm" data-act="edit">Ändern</button></div></div>`;
+      h+=`<div class="ex" data-i="${idx}" style="padding:12px 16px"><div class="done-row"><span class="check ${it.skip?'skip':''}">${it.skip?'':CHECK}</span><div style="flex:1;min-width:0"><div style="font-weight:600">${esc(ex.n)}</div><div class="note" style="font-size:15px;color:var(--sec)">${it.skip?'Übersprungen':setsTxt(it,ex,unit)}</div></div><button class="btn gray sm" data-act="edit">Ändern</button></div></div>`;
       return;
     }
-    let lastTxt = last ? `Letztes Mal · ${fmtDate(last.ts)}<br><b>${hw?`${ex.je?'je ':''}${fmtW(last.w)} kg · `:''}${last.reps.join(' / ')} ${unit}</b>` : `Erstes Mal – Startwert aus deinen Notizen`;
+    let lastTxt = last ? `Letztes Mal · ${fmtDate(last.ts)}<br><b>${setsTxt(last,ex,unit)}</b>` : `Erstes Mal – Startwert aus deinen Notizen`;
     const hint = last && hw && last.reps.length && last.reps.every(r=>r>=(ex.reps||12));
     h+=`<div class="ex" data-i="${idx}">
       <h3>${esc(ex.n)}</h3>${ex.note?`<div class="note">${esc(ex.note)}</div>`:''}
       <div class="last">${lastTxt}</div>
       ${hint?`<div class="hint">↑ Alle Sätze geschafft – Gewicht erhöhen?</div>`:''}
-      ${hw?`<div class="q">GEWICHT</div>${seg('w',it.wc)}
+      ${hw&&!hasWs(it)?`<div class="q">GEWICHT</div>${seg('w',it.wc)}
       <div class="stepper"><div class="pm"><button data-act="w-" aria-label="weniger">−</button></div>
         <div class="val"><input data-f="w" inputmode="decimal" value="${fmtW(it.w)}"><span class="u">${ex.je?'kg je':'kg'}</span></div>
         <div class="pm"><button data-act="w+" aria-label="mehr">+</button></div></div>`:''}
       <div class="q">${ex.type==='min'?'MINUTEN':'WIEDERHOLUNGEN'}</div>${seg('r',it.rc)}
-      <div class="sets" style="margin-top:10px">${it.reps.map((r,si)=>`<div><label>Satz ${si+1}</label><input data-f="r" data-s="${si}" inputmode="numeric" value="${r}"></div>`).join('')}</div>
+      <div class="sets" style="margin-top:10px">${it.reps.map((r,si)=>`<div><label>Satz ${si+1}</label><input data-f="r" data-s="${si}" inputmode="numeric" value="${r}">${hw&&hasWs(it)?`<input class="kg" data-f="ws" data-s="${si}" inputmode="decimal" value="${fmtW(it.ws[si])}"><small>${ex.je?'kg je':'kg'}</small>`:''}</div>`).join('')}</div>
+      ${hw?`<button class="linkbtn" data-act="${hasWs(it)?'ws-off':'ws-on'}">${hasWs(it)?'Ein Gewicht für alle Sätze':'Gewicht pro Satz eingeben'}</button>`:''}
       <div class="exfoot"><button class="btn gray sm" data-act="skip">Überspringen</button><button class="btn gray sm" data-act="set+">+ Satz</button><span style="flex:1"></span><button class="btn sm" data-act="done">Erledigt</button></div>
     </div>`;
   });
@@ -424,6 +434,7 @@ function renderWorkout(){
       inp.onchange=()=>{
         const v=parseFloat(inp.value.replace(',','.'));
         if(inp.dataset.f==='w'){ it.w=isNaN(v)?0:v; it.wc=relChoice(it.w,base.w??0); }
+        else if(inp.dataset.f==='ws'){ it.ws[+inp.dataset.s]=isNaN(v)?0:v; syncW(it); }
         else { it.reps[+inp.dataset.s]=isNaN(v)?0:Math.round(v); }
         saveDraft(); render(true);
       };
@@ -431,7 +442,9 @@ function renderWorkout(){
     card.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{
       const a=b.dataset.act;
       if(a==='w+'||a==='w-'){ it.w=Math.max(0,+((it.w||0)+(a==='w+'?STEP:-STEP)).toFixed(2)); it.wc=relChoice(it.w,base.w??0); }
-      if(a==='set+') it.reps.push(it.reps[it.reps.length-1]||12);
+      if(a==='set+'){ it.reps.push(it.reps[it.reps.length-1]||12); syncW(it); }
+      if(a==='ws-on'){ it.ws=it.reps.map(()=>it.w??0); }
+      if(a==='ws-off'){ it.w=hasWs(it)?it.ws[0]:it.w; delete it.ws; it.wc=relChoice(it.w,base.w??0); }
       if(a==='skip'){ it.skip=true; it.done=false; }
       if(a==='done'){ it.done=true; it.skip=false; }
       if(a==='edit'){ it.done=false; it.skip=false; }
@@ -440,7 +453,7 @@ function renderWorkout(){
     });
   });
   const finish=async()=>{
-    const entries=draft.items.filter(i=>i.done).map(i=> i.cardio ? {ex:i.ex,n:'Velo',cardio:1,min:+i.min||0,stufe:+i.stufe||0,profil:i.profil,g1:i.g1,g2:i.g2,w:null,reps:[+i.min||0]} : ({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number)}));
+    const entries=draft.items.filter(i=>i.done).map(i=> i.cardio ? {ex:i.ex,n:'Velo',cardio:1,min:+i.min||0,stufe:+i.stufe||0,profil:i.profil,g1:i.g1,g2:i.g2,w:null,reps:[+i.min||0]} : ({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number),...(hasWs(i)?{ws:i.ws.slice(0,i.reps.length).map(Number)}:{})}));
     if(!entries.length){ toast('Noch keine Übung erledigt'); return; }
     const ses={day:draft.day,ts:draft.ts,end:Date.now(),entries}; if(draft._id) ses._id=draft._id;
     await saveSession(ses);
@@ -493,9 +506,9 @@ function resumeSession(s){
   const c=ents.find(e=>e.cardio);
   items.push(c?{...cardioItem(),min:c.min,stufe:c.stufe,profil:c.profil,g1:c.g1??'',g2:c.g2??'',done:true}:cardioItem());
   (day?day.ex:[]).forEach(ex=>{ const e=ents.find(x=>x.ex===ex.id&&!x.cardio);
-    if(e) items.push({ex:ex.id,n:ex.n,w:e.w,reps:[...e.reps],wc:'g',rc:'g',done:true,skip:false});
-    else { const v=startVals(ex); items.push({ex:ex.id,n:ex.n,w:v.w,reps:v.reps,wc:'g',rc:'g',done:false,skip:false}); } });
-  ents.filter(e=>!e.cardio&&!items.some(i=>i.ex===e.ex)).forEach(e=>items.push({ex:e.ex,n:e.n,w:e.w,reps:[...e.reps],wc:'g',rc:'g',done:true,skip:false}));
+    if(e) items.push({ex:ex.id,n:ex.n,w:e.w,reps:[...e.reps],ws:hasWs(e)?[...e.ws]:undefined,wc:'g',rc:'g',done:true,skip:false});
+    else { const v=startVals(ex); items.push({ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}); } });
+  ents.filter(e=>!e.cardio&&!items.some(i=>i.ex===e.ex)).forEach(e=>items.push({ex:e.ex,n:e.n,w:e.w,reps:[...e.reps],ws:hasWs(e)?[...e.ws]:undefined,wc:'g',rc:'g',done:true,skip:false}));
   draft={day:s.day,ts:s.ts,_id:s._id,items}; saveDraft(); tab='home'; render(); toast('Training weitergeführt');
 }
 function editSessionTime(s){
@@ -520,7 +533,7 @@ function sessionCard(s){
   return `<div class="group">
    <div class="cell"><span class="icon" style="background:${DAYCOL[s.day]||'var(--teal)'}">${CHECK}</span><span class="grow" style="font-weight:600">${esc(day?.name||'Training')}</span><span class="v">${new Date(s.ts).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}</span></div>
    <div class="cell"><span class="grow">Verbrannt</span><span class="v">ca. ${fmtN(sessionKcal(s))} kcal${sessionMin(s)?` · ${sessionMin(s)} Min.`:''}</span></div>
-   ${(s.entries||[]).map(e=>{ if(e.cardio) return `<div class="cell"><span class="grow">Velo<div class="s">${cardioTxt(e)}</div></span></div>`; const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}${ex.type==='min'?' Min.':''}</span></div>`}).join('')}
+   ${(s.entries||[]).map(e=>{ if(e.cardio) return `<div class="cell"><span class="grow">Velo<div class="s">${cardioTxt(e)}</div></span></div>`; const ex=exById[e.ex]||{n:e.n||e.ex};const hw=hasWeight(ex);return `<div class="cell"><span class="grow">${esc(ex.n)}</span><span class="v" style="font-variant-numeric:tabular-nums">${mixedWs(e)?e.reps.map((r,i)=>`${fmtW(e.ws[i]??e.w)}×${r}`).join(' · '):`${hw?`${fmtW(e.w)} kg · `:''}${e.reps.join('/')}${ex.type==='min'?' Min.':''}`}</span></div>`}).join('')}
    <button class="cell tap blue" data-resume="${s._id}" style="justify-content:center">Training weiterführen</button>
    <button class="cell tap blue" data-time="${s._id}" style="justify-content:center">Zeit korrigieren</button>
    <button class="cell tap red" data-del="${s._id}" style="justify-content:center">Training löschen</button></div>`;
@@ -542,7 +555,7 @@ function renderProg(){
   const cur = h.length?h[h.length-1].w:start;
   const best = h.length?Math.max(start,...h.map(x=>x.w||0)):start;
   const diff=(cur??0)-(start??0), pct=start?diff/start*100:0;
-  const vol = h.length? sum(h[h.length-1].reps)*(cur||0)*(ex.je?2:1) : 0;
+  const vol = h.length? volOf(h[h.length-1])*(ex.je?2:1) : 0;
   $('#app').innerHTML=`
    <div class="large">Fortschritt</div>
    <div class="subhead">${sessions.length} Trainings insgesamt</div>
