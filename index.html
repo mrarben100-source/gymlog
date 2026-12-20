@@ -365,7 +365,7 @@ function renderHome(){
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{pickDay=b.dataset.d;renderHome()});
   $('#stepsBtn').onclick=()=>{tab='steps';stepDay=ymd(Date.now());render()};
   $('#start').onclick=()=>{
-    draft={day:day.id,ts:Date.now(),t0:Date.now(),items:[cardioItem(),...day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}})]};
+    draft={day:day.id,ts:Date.now(),t0:Date.now(),items:placeVelo(day.id,cardioItem(),day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}}))};
     pickDay=null; saveDraft(); render();
   };
 }
@@ -375,6 +375,8 @@ function seg(kind,val){
 }
 
 /* ===================== VELO (bei jedem Training) ===================== */
+const veloFirst=dayId=>dayId==='beine'; // Beintag: Velo zum Aufwärmen, sonst zum Schluss
+const placeVelo=(dayId,cardio,rest)=>veloFirst(dayId)?[cardio,...rest]:[...rest,cardio];
 const CARDIO_ID='velo15', PROFILES=[['Konstant','Konstant'],['Wechselnd','Wechselnd'],['Ansteigend','Ansteigend'],['Wechselnd ansteigend','Beides']];
 function lastCardio(skipId){ for(let i=sessions.length-1;i>=0;i--){ if(skipId&&sessions[i]._id===skipId) continue; const e=(sessions[i].entries||[]).find(x=>x.cardio); if(e) return {...e,ts:sessions[i].ts}; } return null; }
 function cardioItem(){ const l=lastCardio(); return {ex:CARDIO_ID,n:'Velo',cardio:1,min:l?.min??15,stufe:l?.stufe??12,profil:l?.profil??'Wechselnd ansteigend',g1:l?.g1??'',g2:l?.g2??'',reps:[],done:false,skip:false}; }
@@ -383,7 +385,7 @@ function cardioCard(it,idx){
   if(it.done||it.skip) return `<div class="ex" data-i="${idx}" style="padding:12px 16px"><div class="done-row"><span class="check ${it.skip?'skip':''}">${it.skip?'':CHECK}</span><div style="flex:1;min-width:0"><div style="font-weight:600">Velo</div><div class="note" style="font-size:15px;color:var(--sec)">${it.skip?'Übersprungen':cardioTxt(it)}</div></div><button class="btn gray sm" data-act="edit">Ändern</button></div></div>`;
   const l=lastCardio(draft&&draft._id);
   return `<div class="ex" data-i="${idx}">
-    <h3>Velo</h3><div class="note">Bei jedem Training · Aufwärmen</div>
+    <h3>Velo</h3><div class="note">Bei jedem Training · ${veloFirst(draft&&draft.day)?'Aufwärmen':'Zum Schluss'}</div>
     <div class="last">${l?`Letztes Mal · ${fmtDate(l.ts)}<br><b>${cardioTxt(l)}</b>`:'Erstes Mal · Startwerte 15 Min. auf Stufe 12'}</div>
     <div class="sets" style="margin-top:12px">
       <div><label>Minuten</label><input data-cf="min" inputmode="numeric" value="${it.min}"></div>
@@ -466,7 +468,7 @@ function renderWorkout(){
       if(a==='ws-on'){ it.ws=it.reps.map(()=>it.w??0); }
       if(a==='ws-off'){ it.w=hasWs(it)?it.ws[0]:it.w; delete it.ws; it.wc=relChoice(it.w,base.w??0); }
       if(a==='skip'){ it.skip=true; it.done=false; }
-      if(a==='done'){ it.done=true; it.skip=false; }
+      if(a==='done'){ it.done=true; it.skip=false; if(draft.items.some(x=>!x.cardio&&!x.done&&!x.skip)){ unlockAudio(); draft.restEnd=Date.now()+restDur*1000; } }
       if(a==='edit'){ it.done=false; it.skip=false; }
       saveDraft(); render(true);
       if(a==='done'||a==='skip'){ const nxt=draft.items.findIndex(x=>!x.done&&!x.skip); const el=document.querySelector(`.ex[data-i="${nxt}"]`); if(el){ window.scrollTo({top:el.getBoundingClientRect().top+scrollY-70,behavior:'smooth'}); } }
@@ -576,12 +578,12 @@ function resumeSession(s){
   if(draft){ toast('Zuerst das laufende Training beenden'); return; }
   const day=dayOf(s.day), ents=s.entries||[], items=[];
   const c=ents.find(e=>e.cardio);
-  items.push(c?{...cardioItem(),min:c.min,stufe:c.stufe,profil:c.profil,g1:c.g1??'',g2:c.g2??'',done:true}:cardioItem());
+  const velo=c?{...cardioItem(),min:c.min,stufe:c.stufe,profil:c.profil,g1:c.g1??'',g2:c.g2??'',done:true}:cardioItem();
   (day?day.ex:[]).forEach(ex=>{ const e=ents.find(x=>x.ex===ex.id&&!x.cardio);
     if(e) items.push({ex:ex.id,n:ex.n,w:e.w,reps:[...e.reps],ws:hasWs(e)?[...e.ws]:undefined,memo:e.memo,wc:'g',rc:'g',done:true,skip:false});
     else { const v=startVals(ex,s._id); items.push({ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}); } });
   ents.filter(e=>!e.cardio&&!items.some(i=>i.ex===e.ex)).forEach(e=>items.push({ex:e.ex,n:e.n,w:e.w,reps:[...e.reps],ws:hasWs(e)?[...e.ws]:undefined,memo:e.memo,wc:'g',rc:'g',done:true,skip:false}));
-  draft={day:s.day,ts:s.ts,t0:Date.now()-sessionMin(s)*60000,_id:s._id,...(s.fixed?{fixed:1}:{}),items}; saveDraft(); tab='home'; render(); toast('Training weitergeführt');
+  draft={day:s.day,ts:s.ts,t0:Date.now()-sessionMin(s)*60000,_id:s._id,...(s.fixed?{fixed:1}:{}),items:placeVelo(s.day,velo,items)}; saveDraft(); tab='home'; render(); toast('Training weitergeführt');
 }
 function editSessionTime(s){
   if(!s) return;
