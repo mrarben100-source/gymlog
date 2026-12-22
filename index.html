@@ -529,16 +529,31 @@ function renderWorkout(){
       saveDraft(); render(true);
     });
   });
-  const finish=async()=>{
+  const finish=async(du)=>{
     const entries=draft.items.filter(i=>i.done).map(i=> i.cardio ? {ex:i.ex,n:'Velo',cardio:1,min:+i.min||0,stufe:+i.stufe||0,profil:i.profil,g1:i.g1,g2:i.g2,w:null,reps:[+i.min||0]} : ({ex:i.ex,n:(exById[i.ex]||{}).n||i.n,w:i.w,reps:i.reps.map(Number),...(hasWs(i)?{ws:i.ws.slice(0,i.reps.length).map(Number)}:{}),...((i.memo||'').trim()?{memo:i.memo.trim()}:{})}));
     if(!entries.length){ toast('Noch keine Übung erledigt'); return; }
-    const ses={day:draft.day,ts:draft.ts,end:draft.t0?draft.ts+(Date.now()-draft.t0):Date.now(),entries}; if(draft._id) ses._id=draft._id; if(draft.fixed) ses.fixed=1;
+    const ses={day:draft.day,ts:draft.ts,end:du?draft.ts+du*60000:(draft.t0?draft.ts+(Date.now()-draft.t0):Date.now()),entries}; if(draft._id) ses._id=draft._id; if(draft.fixed||du) ses.fixed=1;
     await saveSession(ses);
     draft=null; saveDraft(); toast(`Gespeichert 💪 · ${sessionMin(ses)} Min. · ca. ${fmtN(sessionKcal(ses))} kcal`); render();
   };
   const askFinish=()=>{ if(!draft.items.some(i=>i.done)){ toast('Noch keine Übung erledigt'); return; }
     const open=draft.items.filter(i=>!i.done&&!i.skip).length;
-    actionSheet(open?`Noch ${open} ${open===1?'Übung':'Übungen'} offen. Training wirklich beenden und speichern?`:'Training beenden und speichern?',[{t:'Training speichern',f:finish}]); };
+    actionSheet(open?`Noch ${open} ${open===1?'Übung':'Übungen'} offen. Training wirklich beenden und speichern?`:'Training beenden und speichern?',[{t:'Training speichern',f:()=>{ const el=(Date.now()-(draft.t0||draft.ts))/60000; if(el>120) setTimeout(askDuration,320); else finish(); }}]); };
+  // Training war über 2 Std. offen (z. B. vergessen abzuschliessen) → nach der echten Dauer fragen
+  const askDuration=()=>{
+    const recent=sessions.slice(-10).map(sessionMin).filter(m=>m>0&&m<=180), guess=recent.length?Math.round(sum(recent)/recent.length/5)*5:60;
+    const st=new Date(draft.ts).toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'});
+    openSheet(`<div class="bar"><button data-close>Abbrechen</button><b>Wie lange?</b><button class="strong" id="ok">Speichern</button></div>
+     <div class="inner"><div class="sf" style="margin:12px 16px 8px">Das Training ist seit ${fmtMin((Date.now()-(draft.t0||draft.ts))/60000)} offen (Start ${st}). Wie lange hast du wirklich trainiert?</div>
+     <div class="group"><div class="fld"><label>Dauer</label><input inputmode="numeric" id="du" value="${guess}"><span class="v">Min.</span></div></div>
+     <div class="chips" style="justify-content:flex-start;margin:12px 0 0">${[45,60,75,90].map(m=>`<button class="btn gray sm" data-m="${m}">${m} Min.</button>`).join('')}</div>
+     <button class="btn gray" id="keep" style="margin-top:16px">Gemessene Zeit behalten</button></div>`,sh=>{
+      const inp=sh.querySelector('#du'); inp.onfocus=()=>inp.select();
+      sh.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{ inp.value=b.dataset.m; });
+      sh.querySelector('#ok').onclick=()=>{ const v=parseInt(inp.value.replace(/\D/g,''),10); if(!(v>0&&v<=300)){ inp.focus(); return; } closeSheet(); finish(v); };
+      sh.querySelector('#keep').onclick=()=>{ closeSheet(); finish(); };
+    });
+  };
   if($('#finish')) $('#finish').onclick=askFinish; $('#finishTop').onclick=askFinish;
   if($('#cancel')) $('#cancel').onclick=()=>actionSheet('Training abbrechen? Nicht gespeicherte Eingaben gehen verloren.',[{t:'Training verwerfen',red:1,f:()=>{draft=null;saveDraft();render()}}]);
 }
