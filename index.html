@@ -180,6 +180,8 @@ svg text{fill:var(--sec);font-size:10px;font-family:-apple-system,sans-serif}
 .tile.skip{opacity:.55}
 .fnav{display:flex;justify-content:space-between;font-size:13px;color:var(--sec);margin:8px 2px 8px}
 .fnavbtns{display:flex;gap:8px}
+.ex.in{animation:exin .28s cubic-bezier(.2,.8,.2,1)}
+@keyframes exin{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
 .fnavbtns .btn{padding:12px 6px;font-size:15px}
 .fnavbtns .btn[disabled]{opacity:.35}
 /* Trainingsleiste: Uhr + Pausentimer */
@@ -383,7 +385,7 @@ function renderHome(){
   $('#stepsBtn').onclick=()=>{tab='steps';stepDay=ymd(Date.now());render()};
   $('#start').onclick=()=>{
     draft={day:day.id,ts:Date.now(),t0:Date.now(),items:[cardioItem(),...day.ex.map(ex=>{const v=startVals(ex);return {ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}})]};
-    pickDay=null; saveDraft(); render();
+    goNext(); pickDay=null; saveDraft(); render();
   };
 }
 
@@ -420,6 +422,11 @@ function bindCardio(card,it){
   card.querySelectorAll('[data-cf]').forEach(inp=>{ inp.onfocus=()=>inp.select(); inp.onchange=()=>{ const k=inp.dataset.cf, v=parseInt(inp.value.replace(/\D/g,''),10); it[k]= isNaN(v) ? (k==='g1'||k==='g2'?'':0) : v; saveDraft(); render(true); }; });
 }
 
+function goNext(from){
+  const N=draft.items.length, open=i=>!draft.items[i].done&&!draft.items[i].skip;
+  let j=-1; for(let k=1;k<=N;k++){ const i=((from??-1)+k+N)%N; if(open(i)){ j=i; break; } }
+  if(j<0) delete draft.focus; else draft.focus=j;
+}
 function tileHtml(it,idx,isNext){
   const ex=it.cardio?{n:'Velo'}:(exById[it.ex]||{id:it.ex,n:it.n});
   let sub;
@@ -477,6 +484,8 @@ function renderWorkout(){
   });
   if(focused) h+=`<div class="fnavbtns"><button class="btn gray" data-go="-1" ${F===0?'disabled':''}>‹ Vorherige</button><button class="btn gray" data-go="0">Übersicht</button><button class="btn gray" data-go="1" ${F===N-1?'disabled':''}>Nächste ›</button></div><div style="height:16px"></div>`;
   $('#app').innerHTML=h;
+  if(focused&&renderWorkout.lastF!==F){ const c=document.querySelector('.ex'); if(c) c.classList.add('in'); }
+  renderWorkout.lastF=focused?F:null;
   const openItem=i=>{ draft.focus=i; saveDraft(); render(); };
   const toOverview=()=>{ delete draft.focus; saveDraft(); render(); };
   document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openItem(+b.dataset.open));
@@ -486,7 +495,7 @@ function renderWorkout(){
   const relChoice=(v,base)=> v===base?'g':(v>base?'p':'m');
   document.querySelectorAll('.ex').forEach(card=>{
     const it=draft.items[+card.dataset.i];
-    if(it.cardio){ bindCardio(card,it); card.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{ const a=b.dataset.act; if(a==='skip'){it.skip=true;it.done=false} if(a==='done'){it.done=true;it.skip=false} if(a==='edit'){it.done=false;it.skip=false} if(a==='done'||a==='skip'){ delete draft.focus; saveDraft(); render(); return; } saveDraft(); render(true); }); return; }
+    if(it.cardio){ bindCardio(card,it); card.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{ const a=b.dataset.act; if(a==='skip'){it.skip=true;it.done=false} if(a==='done'){it.done=true;it.skip=false} if(a==='edit'){it.done=false;it.skip=false} if(a==='done'||a==='skip'){ goNext(+card.dataset.i); saveDraft(); render(); return; } saveDraft(); render(true); }); return; }
     const ex=exById[it.ex]||{id:it.ex}; const base=startVals(ex,draft._id);
     card.querySelectorAll('.seg').forEach(sg=>sg.querySelectorAll('button').forEach(b=>b.onclick=()=>{
       const c=b.dataset.c, k=sg.dataset.k;
@@ -514,7 +523,7 @@ function renderWorkout(){
       if(a==='skip'){ it.skip=true; it.done=false; }
       if(a==='done'){ it.done=true; it.skip=false; if(draft.items.some(x=>!x.cardio&&!x.done&&!x.skip)){ unlockAudio(); draft.restEnd=Date.now()+restDur*1000; } }
       if(a==='edit'){ it.done=false; it.skip=false; }
-      if(a==='done'||a==='skip'){ delete draft.focus; saveDraft(); render(); return; }
+      if(a==='done'||a==='skip'){ goNext(+card.dataset.i); saveDraft(); render(); return; }
       saveDraft(); render(true);
     });
   });
@@ -627,7 +636,7 @@ function resumeSession(s){
     if(e) items.push({ex:ex.id,n:ex.n,w:e.w,reps:[...e.reps],ws:hasWs(e)?[...e.ws]:undefined,memo:e.memo,wc:'g',rc:'g',done:true,skip:false});
     else { const v=startVals(ex,s._id); items.push({ex:ex.id,n:ex.n,w:v.w,reps:v.reps,ws:v.ws,wc:'g',rc:'g',done:false,skip:false}); } });
   ents.filter(e=>!e.cardio&&!items.some(i=>i.ex===e.ex)).forEach(e=>items.push({ex:e.ex,n:e.n,w:e.w,reps:[...e.reps],ws:hasWs(e)?[...e.ws]:undefined,memo:e.memo,wc:'g',rc:'g',done:true,skip:false}));
-  draft={day:s.day,ts:s.ts,t0:Date.now()-sessionMin(s)*60000,_id:s._id,...(s.fixed?{fixed:1}:{}),items:[velo,...items]}; saveDraft(); tab='home'; render(); toast('Training weitergeführt');
+  draft={day:s.day,ts:s.ts,t0:Date.now()-sessionMin(s)*60000,_id:s._id,...(s.fixed?{fixed:1}:{}),items:[velo,...items]}; goNext(); saveDraft(); tab='home'; render(); toast('Training weitergeführt');
 }
 function editSessionTime(s){
   if(!s) return;
